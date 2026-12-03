@@ -1,0 +1,15 @@
+{# Year timeline for Major agreements and Major companies.
+   Expects: years, selected_year, years_with_data. The active year is a filled pill;
+   a dot marks years that already hold entries. Links navigate; layout.js saves pending input first. #}
+<div class="year-timeline" aria-label="Reporting year">
+  <span class="year-timeline-label">Year</span>
+  <div class="year-timeline-track">
+    {% for y in years|sort %}
+    {% set href = url_for(request.endpoint, year=y, org=view_org) if is_admin and view_org and view_org != 'None' else url_for(request.endpoint, year=y) %}
+    <a href="{{ href }}"
+      class="year-pill{% if y == selected_year %} active{% endif %}{% if y in years_with_data %} has-data{% endif %}"
+      {% if y == selected_year %}aria-current="true"{% endif %}
+      title="{% if y in years_with_data %}Entries saved for {{ y }}{% else %}No entries for {{ y }}{% endif %}">{{ y }}</a>
+    {% endfor %}
+  </div>
+</div>
