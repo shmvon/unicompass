@@ -133,7 +133,7 @@ Column headers:
 
 Field specifications:
 - `organisation`: Trade union or affiliate name.
-- `sector`: Sector name: `Commerce`, `Banking`, `Insurance` or `ICT`.
+- `sector`: Sector name: `Commerce`, `Banking`, `Insurances` or `ICT`.
 - `variable`: Variable key.
 - `year`: Four-digit year integer.
 - `value`: Numeric detail value, or empty if missing / proxy mode.
@@ -183,11 +183,11 @@ For each agreement entry:
 
 8. Other aspects (`other_changes`)
    Question: What exceptional or agenda-setting provisions does the same agreement contain (e.g., changes in working time)? Do not list separate routine agreements.
-   Format: Text summary (maximum 40 words).
+   Format: Text summary (maximum 100 words).
 
 9. Comments (`comment`)
    Question: What additional observations or institutional notes apply?
-   Format: Text summary (maximum 20 words).
+   Format: Text summary (maximum 100 words).
 
 ### Major agreements CSV schema
 
@@ -196,7 +196,7 @@ Column headers:
 
 Field specifications:
 - `organisation`: Trade union or affiliate name.
-- `sector`: Sector name: `Commerce`, `Banking`, `Insurance` or `ICT`.
+- `sector`: Sector name: `Commerce`, `Banking`, `Insurances` or `ICT`.
 - `year`: Four-digit year integer.
 - `row_idx`: Zero-based index (0 to 9).
 - `company_name`: Employer or sectoral parties.

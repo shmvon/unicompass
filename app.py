@@ -16,13 +16,19 @@ from auth import (
     get_all_org_sector_combinations,
     get_user_scope,
     resolve_cascading_context,
-    get_affiliate_user_for_context,
+    account_type,
+    data_organisation,
+    is_user_blocked,
+    list_act_as_accounts,
+    user_country,
+    user_sectors,
     _ensure_users_csv,
     _ensure_countries_csv,
 )
 from config import (
     SECRET_KEY, DATA_DIR, EXPORT_DIR, ENABLE_SURVEY, ENABLE_SAVE_BUTTON, LOGOS_DIR, ALLOWED_SECTORS,
     DOCUMENTS_DIR, BUNDLED_DOCUMENTS_DIR, ASSISTANCE_DOCUMENTS, SUPPORT_EMAIL, BOOKING_URL,
+    YEARS, DEFAULT_YEAR, NOTES_MAX_WORDS, TEXT_MAX_WORDS,
 )
 from models import (
     init_db,
@@ -52,6 +58,9 @@ from models import (
     save_survey_response,
     get_survey_feedback_summary,
     get_years_with_data,
+    get_notes,
+    save_notes,
+    limit_words,
 )
 
 app = Flask(__name__)
@@ -107,49 +116,23 @@ def inject_globals():
     if not is_admin:
         session["organisation"] = resolved["active_org"]
 
-    if is_admin:
-        view_org = resolved["active_org"]
-        if view_org and view_org != "None" and view_org != home_org:
-            affiliate_user = get_affiliate_user_for_context(
-                view_org,
-                resolved["active_country"],
-                resolved["active_sector"]
-            )
-            act_as = session.get("act_as_user")
-            active_user = act_as if act_as in (affiliate_user, current_user) else affiliate_user
-            available_users = [affiliate_user, current_user] if affiliate_user and affiliate_user != current_user else [current_user]
-            user_button_label = active_user
-        else:
-            active_user = current_user
-            available_users = [current_user]
-            user_button_label = f"{current_user} (admin)"
-    else:
-        active_user = current_user
-        available_users = [current_user]
-        user_button_label = current_user
-
-    # Prepare user dropdown items and active user label with (admin) suffix
-    available_user_items = []
-    for u in available_users:
-        u_info = get_user(u)
-        u_is_adm = bool(u_info.get("is_admin")) if u_info else (u == current_user and is_admin)
-        if u_is_adm:
-            available_user_items.append({"username": u, "label": f"{u} (admin)"})
-        else:
-            available_user_items.append({"username": u, "label": u})
-
-    active_user_info = get_user(active_user) if active_user else None
-    act_is_adm = bool(active_user_info.get("is_admin")) if active_user_info else (active_user == current_user and is_admin)
-    active_user_label = f"{active_user} (admin)" if act_is_adm else active_user
+    # Account button: the logged-in account, and for admins the account they act as (if any)
+    login_user = session.get("login_user") or current_user
+    acting = login_user.strip().lower() != current_user.strip().lower()
+    login_account = get_user(login_user) if acting else None
+    login_is_admin = bool(login_account and login_account.get("is_admin")) if acting else is_admin
+    current_account = get_user(current_user)
+    current_account_type = account_type(current_account) or ("admin" if is_admin else "affiliate")
 
     return {
         "current_user": current_user,
-        "active_user": active_user,
-        "active_user_label": active_user_label,
-        "available_users": available_users,
-        "available_user_items": available_user_items,
-        "has_multiple_users": len(available_users) > 1,
-        "user_label": active_user_label,
+        "login_user": login_user,
+        "acting": acting and login_is_admin,
+        "login_is_admin": login_is_admin,
+        "account_type": current_account_type,
+        # Testers see their own organisation as a label; their input goes to UNI-Europe's UNI data
+        "account_org": (current_account or {}).get("organisation", ""),
+        "act_as_accounts": list_act_as_accounts() if login_is_admin else [],
         "current_sector": resolved["active_sector"],
         "current_country": resolved["active_country"],
         "current_org": resolved["active_org"],
@@ -171,6 +154,8 @@ def inject_globals():
         "assistance_docs": available_assistance_documents(),
         "support_email": SUPPORT_EMAIL,
         "booking_url": BOOKING_URL,
+        "notes_max_words": NOTES_MAX_WORDS,
+        "text_max_words": TEXT_MAX_WORDS,
     }
 
 
@@ -240,6 +225,36 @@ LIKERT_COLORS = {
 }
 
 
+def open_session_as(user):
+    """
+    Set the session to an account's own context: its organisation, country and first sector.
+    Used at login, and when an admin acts as an account (the admin then gets exactly that account's
+    view, options and restrictions; the admin's own login stays in session["login_user"]).
+    """
+    is_admin = bool(user.get("is_admin"))
+    for key in ("view_org", "view_country", "country", "org", "sector", "act_as_user"):
+        session.pop(key, None)
+    data_org = data_organisation(user)  # testers: UNI-Europe
+    session["user"] = user["user"]
+    session["account_org"] = user["organisation"]  # label shown in the top bar and on survey answers
+    session["organisation"] = data_org
+    session["home_org"] = data_org
+    session["is_admin"] = is_admin
+    sectors = user_sectors(user)
+    resolved = resolve_cascading_context(
+        get_user_scope(user, is_admin=is_admin),
+        country=user_country(user),
+        sector=sectors[0] if sectors else None,
+        org=data_org,
+        is_admin=is_admin,
+        home_org=data_org,
+    )
+    session["sector"] = resolved["active_sector"]
+    session["view_org"] = resolved["active_org"]
+    session["view_country"] = resolved["active_country"]
+    session["country"] = resolved["active_country"]
+
+
 def login_required(f):
     @wraps(f)
     def decorated(*args, **kwargs):
@@ -262,7 +277,20 @@ def admin_required(f):
 
 
 def current_years():
-    return list(range(2023, 2028))
+    return list(YEARS)
+
+
+def notes_for(org, sector):
+    """Notes text for the notes panel, or None when there is no organisation to attach it to."""
+    if not org or org == "None":
+        return None
+    return get_notes(org, sector)
+
+
+def save_notes_from_form(org, sector):
+    """Store the notes field when the submitted form carries it (each data page and the home page)."""
+    if "notes" in request.form and org and org != "None":
+        save_notes(org, sector, request.form.get("notes", ""), username=session.get("user", ""))
 
 
 def is_numeric(s):
@@ -274,6 +302,8 @@ def is_numeric(s):
 
 
 def _combine_tc(title, content):
+    """Store a pop-up text as 'title\ncontent'; the content is cut to TEXT_MAX_WORDS words."""
+    content = limit_words(content, TEXT_MAX_WORDS)
     if not title and not content:
         return ""
     return title + "\n" + content
@@ -313,21 +343,12 @@ def compute_cell_colors(saved, variables, years):
     return colormap
 
 
-LEGACY_DURATIONS = ("3-5 years", "+5 years")
-
-
 def parse_duration(raw):
-    """
-    Agreement duration in years, stored as text ("2", "1.5"). Legacy bracket labels from the
-    former dropdown are kept unchanged until the user overwrites them.
-    """
-    raw = (raw or "").strip()
-    if raw in LEGACY_DURATIONS:
-        return raw
-    num = parse_optional_number(raw, max_decimals=1)
-    if num is None or num < 0:
-        return ""
-    return str(num)
+    """Agreement duration in years, stored as a number (2, 1.5); None if empty, not a number or not positive."""
+    num = parse_optional_number((raw or "").strip(), max_decimals=1)
+    if num is None or num <= 0:
+        return None
+    return num
 
 
 def active_years(saved, variables, years):
@@ -360,8 +381,7 @@ def login():
             return render_template("login.html")
 
         # 1. Check if account is already locked (pincode is 9999)
-        existing_user = get_user(username)
-        if existing_user and existing_user.get("pincode", "").strip() == "9999":
+        if is_user_blocked(username):
             flash("This account has been locked. Please contact the administrator for a new pincode.", "error")
             return render_template("login.html")
 
@@ -384,24 +404,8 @@ def login():
         if user:
             clear_login_attempts(username)
             session.clear()
-            session["user"] = user["user"]
-            session["organisation"] = user["organisation"]
-            session["home_org"] = user["organisation"]
-            session["country"] = user.get("country", "")
-            session["is_admin"] = user["is_admin"]
-            scope = get_user_scope(user, is_admin=user["is_admin"])
-            resolved = resolve_cascading_context(
-                scope,
-                country=user.get("country", ""),
-                sector=user.get("sector") or (user.get("sectors", [None])[0] if user.get("sectors") else None),
-                org=user.get("organisation", ""),
-                is_admin=user["is_admin"],
-                home_org=user["organisation"],
-            )
-            session["sector"] = resolved["active_sector"]
-            session["view_org"] = resolved["active_org"]
-            session["view_country"] = resolved["active_country"]
-            session["country"] = resolved["active_country"]
+            session["login_user"] = user["user"]
+            open_session_as(user)
             flash(f"Welcome, {user['user']}!")
             return redirect(url_for("home"))
 
@@ -421,7 +425,6 @@ def set_context():
     req_country = request.args.get("country", "").strip()
     req_sector = request.args.get("sector", "").strip()
     req_org = request.args.get("org", "").strip()
-    req_user = request.args.get("user", "").strip()
     next_url = request.args.get("next") or request.referrer or url_for("home")
 
     if "/set-context" in next_url:
@@ -437,30 +440,7 @@ def set_context():
     cur_sector = session.get("sector")
     cur_org = session.get("view_org") if is_admin else session.get("organisation")
 
-    current_username = session.get("user", "")
-    if req_user and is_admin and req_user.strip().lower() == current_username.strip().lower():
-        # Admin selects himself to act: identification goes back to his defaults in users.csv!
-        user_info = get_user(current_username)
-        session["act_as_user"] = None
-        default_org = user_info.get("organisation", "") if user_info else home_org
-        default_country = user_info.get("country", "Europe") if user_info else "Europe"
-        default_sector = user_info.get("sector", "UNI") if user_info else "UNI"
-        resolved = resolve_cascading_context(
-            scope,
-            country=default_country,
-            sector=default_sector,
-            org=default_org,
-            is_admin=True,
-            home_org=default_org,
-        )
-        session["sector"] = resolved["active_sector"]
-        session["view_country"] = resolved["active_country"]
-        session["country"] = resolved["active_country"]
-        session["view_org"] = resolved["active_org"]
-        session["org"] = resolved["active_org"]
-        session["organisation"] = resolved["active_org"]
-    elif req_org:
-        session["act_as_user"] = None
+    if req_org:
         resolved = resolve_cascading_context(scope, org=req_org, is_admin=is_admin, home_org=home_org)
         session["sector"] = resolved["active_sector"]
         session["view_country"] = resolved["active_country"]
@@ -479,7 +459,10 @@ def set_context():
         if not is_admin:
             session["organisation"] = resolved["active_org"]
     elif req_sector:
-        resolved = resolve_cascading_context(scope, country=cur_country, sector=req_sector, is_admin=is_admin, home_org=home_org)
+        # Keep the current organisation when it has the chosen sector; otherwise the sector picks the organisation
+        keep_org = cur_org if any(o == cur_org and s == req_sector for (c, s, o) in scope) else None
+        resolved = resolve_cascading_context(scope, country=cur_country, sector=req_sector, org=keep_org,
+                                             is_admin=is_admin, home_org=home_org)
         session["sector"] = resolved["active_sector"]
         session["view_country"] = resolved["active_country"]
         session["country"] = resolved["active_country"]
@@ -488,8 +471,6 @@ def set_context():
         if not is_admin:
             session["organisation"] = resolved["active_org"]
     else:
-        if req_user and is_admin:
-            session["act_as_user"] = req_user
         resolved = resolve_cascading_context(scope, country=cur_country, sector=cur_sector, org=cur_org, is_admin=is_admin, home_org=home_org)
         session["sector"] = resolved["active_sector"]
         session["view_country"] = resolved["active_country"]
@@ -520,6 +501,37 @@ def set_sector():
     sector = request.args.get("sector", "").strip()
     next_url = request.args.get("next") or url_for("home")
     return redirect(url_for("set_context", sector=sector, next=next_url))
+
+
+@app.route("/act-as")
+@login_required
+def act_as():
+    """
+    Admins only: open the session as a tester or affiliate account (exact same view and options),
+    or return to the admin account with ?user=<own handle> (or no user).
+    """
+    login_account = get_user(session.get("login_user") or session.get("user", ""))
+    if not login_account or not login_account.get("is_admin"):
+        abort(403)
+    next_url = request.args.get("next") or url_for("home")
+    if not next_url.startswith("/") or next_url.startswith("//"):
+        next_url = url_for("home")
+    next_url = next_url.split("?", 1)[0]
+
+    target_name = request.args.get("user", "").strip()
+    if not target_name or target_name.lower() == login_account["user"].lower():
+        target = login_account
+    else:
+        target = get_user(target_name)
+        if not target or target.get("is_admin"):
+            flash("Choose a tester or affiliate account.", "error")
+            return redirect(next_url)
+
+    session["login_user"] = login_account["user"]
+    open_session_as(target)
+    if not target.get("is_admin") and next_url.startswith(url_for("admin")):
+        next_url = url_for("home")
+    return redirect(next_url)
 
 
 @app.route("/logout")
@@ -569,7 +581,22 @@ def home():
             "ag_filled": ag_filled,
             "co_filled": co_filled,
         }
-    return render_template("home.html", progress_years=per_year, view_org=org)
+    return render_template("home.html", progress_years=per_year, view_org=org, notes=notes_for(org, sector))
+
+
+@app.route("/notes", methods=["POST"])
+@login_required
+def notes():
+    """Save the notes field of the home page (the data pages save it with their own form)."""
+    if session.get("is_admin"):
+        org = request.form.get("org") or session.get("view_org") or session.get("organisation", "")
+    else:
+        org = session.get("organisation", "")
+    sector = session.get("sector", "")
+    save_notes_from_form(org, sector)
+    if request.headers.get("X-Requested-With") == "XMLHttpRequest" or "application/json" in request.headers.get("Accept", ""):
+        return jsonify({"status": "ok", "message": "Notes saved."})
+    return redirect(url_for("home"))
 
 
 @app.route("/admin")
@@ -579,14 +606,14 @@ def admin():
     years = current_years()
     year_param = request.args.get("year")
     if year_param is None:
-        selected_year = 2026 if 2026 in years else years[-1]
+        selected_year = DEFAULT_YEAR if DEFAULT_YEAR in years else years[-1]
     elif year_param == "" or year_param.lower() in ("all", "none"):
         selected_year = None
     else:
         try:
             selected_year = int(year_param)
         except ValueError:
-            selected_year = 2026 if 2026 in years else years[-1]
+            selected_year = DEFAULT_YEAR if DEFAULT_YEAR in years else years[-1]
 
     combos = get_all_org_sector_combinations()
     progress_map = compute_all_progress_batch(combos, years, selected_year=selected_year)
@@ -713,20 +740,27 @@ def annual_results():
                 if var_type == "report":
                     rep_title = request.form.get(f"title_{var_key}_{y}", "").strip()
                     rep_content = request.form.get(f"content_{var_key}_{y}", "").strip()
-                    if rep_title or rep_content:
-                        cmt = _combine_tc(rep_title, rep_content)
-                    else:
-                        cmt = request.form.get(f"comment_{var_key}_{y}", "").strip()
-                    if cmt:
-                        words = cmt.strip().split()
-                        if len(words) > 80:
-                            cmt = " ".join(words[:80])
+                    if not (rep_title or rep_content):
+                        # Fallback: the combined "title\ncontent" field
+                        combined = request.form.get(f"comment_{var_key}_{y}", "").strip()
+                        if "\n" in combined:
+                            rep_title, rep_content = (part.strip() for part in combined.split("\n", 1))
+                        else:
+                            rep_content = combined
+                    cmt = _combine_tc(rep_title, rep_content)
                 else:
-                    cmt = request.form.get(f"comment_{var_key}_{y}", "").strip()
-                if var_type in ("coverage", "pay_increase", "lump_sum", "multi_agreements", "single_agreements", "wage", "inflation", "productivity"):
-                    if val != "":
-                        num = parse_optional_number(val, max_decimals=2)
-                        val = str(num) if num is not None else ""
+                    cmt = limit_words(request.form.get(f"comment_{var_key}_{y}", ""), TEXT_MAX_WORDS)
+                # Figures are stored as numbers; input that is not a valid number is stored as missing
+                if var_type in ("multi_agreements", "single_agreements"):
+                    val = parse_optional_int(val)
+                elif var_type in ("lump_sum", "wage"):
+                    num = parse_optional_number(val, max_decimals=2, amount=True)
+                    val = num if num is not None and num >= 0 else None
+                elif var_type == "coverage":
+                    num = parse_optional_number(val, max_decimals=2)
+                    val = num if num is not None and 0 <= num <= 100 else None
+                elif var_type in ("pay_increase", "inflation", "productivity"):
+                    val = parse_optional_number(val, max_decimals=2)
                 # A submitted but empty cell is passed on too, so that clearing a field removes the stored
                 # value (missing, not zero). Cells absent from the request are left untouched.
                 submitted = any(
@@ -745,6 +779,7 @@ def annual_results():
                     "sector": sector,
                 })
         save_annual_results(org, data, sector=sector)
+        save_notes_from_form(org, sector)
         if request.headers.get("X-Requested-With") == "XMLHttpRequest" or "application/json" in request.headers.get("Accept", ""):
             return jsonify({"status": "ok", "message": f"Annual results saved for {org}."})
         if session.get("is_admin") and org != session.get("organisation"):
@@ -754,7 +789,7 @@ def annual_results():
     saved = get_annual_results(org, sector=sector)
     colormap = compute_cell_colors(saved, ANNUAL_VARIABLES, years)
     active = active_years(saved, ANNUAL_VARIABLES, years)
-    default_year = 2026 if 2026 in years else years[-1]
+    default_year = DEFAULT_YEAR if DEFAULT_YEAR in years else years[-1]
     row_modes = {item[0]: saved.get((item[0], default_year), {}).get("row_mode", "num") for item in ANNUAL_VARIABLES}
 
     return render_template(
@@ -767,6 +802,8 @@ def annual_results():
         view_org=org,
         row_modes=row_modes,
         orgs=orgs,
+        default_year=default_year,
+        notes=notes_for(org, sector),
     )
 
 
@@ -791,7 +828,7 @@ def agreements():
         sector = "Commerce"
         session["sector"] = sector
     years = current_years()
-    default_year = 2026 if 2026 in years else years[-1]
+    default_year = DEFAULT_YEAR if DEFAULT_YEAR in years else years[-1]
     selected_year = request.args.get("year", type=int) or default_year
     orgs = get_all_orgs_csv() if session.get("is_admin") else None
 
@@ -805,7 +842,7 @@ def agreements():
                 "workers_affected": parse_optional_int(request.form.get(f"workers_affected_{i}")),
                 "level": request.form.get(f"level_{i}", "").strip(),
                 "date_of_agreement": request.form.get(f"date_of_agreement_{i}", "").strip(),
-                "lump_sum": parse_optional_number(request.form.get(f"lump_sum_{i}")),
+                "lump_sum": parse_optional_number(request.form.get(f"lump_sum_{i}"), amount=True),
                 "bargaining_climate": request.form.get(f"bargaining_climate_{i}", "").strip(),
                 "comment": _combine_tc(request.form.get(f"comment_title_{i}", "").strip(),
                                        request.form.get(f"comment_content_{i}", "").strip()),
@@ -816,6 +853,7 @@ def agreements():
                 "sector": sector,
             })
         save_agreements(org, selected_year, rows, sector=sector)
+        save_notes_from_form(org, sector)
         if request.headers.get("X-Requested-With") == "XMLHttpRequest" or "application/json" in request.headers.get("Accept", ""):
             return jsonify({"status": "ok", "message": f"Major agreements saved for {org}."})
         if session.get("is_admin") and org != session.get("organisation"):
@@ -825,7 +863,7 @@ def agreements():
     saved = get_agreements(org, selected_year, sector=sector)
     years_with_data = get_years_with_data("agreements", org, sector=sector)
     return render_template("agreements.html", years=years, selected_year=selected_year, saved=saved, view_org=org,
-                           orgs=orgs, years_with_data=years_with_data)
+                           orgs=orgs, years_with_data=years_with_data, notes=notes_for(org, sector))
 
 
 @app.route("/major-companies", methods=["GET", "POST"])
@@ -849,7 +887,7 @@ def companies():
         sector = "Commerce"
         session["sector"] = sector
     years = current_years()
-    default_year = 2026 if 2026 in years else years[-1]
+    default_year = DEFAULT_YEAR if DEFAULT_YEAR in years else years[-1]
     selected_year = request.args.get("year", type=int) or default_year
     orgs = get_all_orgs_csv() if session.get("is_admin") else None
 
@@ -874,6 +912,7 @@ def companies():
                 "sector": sector,
             })
         save_companies(org, selected_year, rows, sector=sector)
+        save_notes_from_form(org, sector)
         if request.headers.get("X-Requested-With") == "XMLHttpRequest" or "application/json" in request.headers.get("Accept", ""):
             return jsonify({"status": "ok", "message": f"Major companies saved for {org}."})
         if session.get("is_admin") and org != session.get("organisation"):
@@ -883,38 +922,7 @@ def companies():
     saved = get_companies(org, selected_year, sector=sector)
     years_with_data = get_years_with_data("companies", org, sector=sector)
     return render_template("companies.html", years=years, selected_year=selected_year, saved=saved, view_org=org,
-                           orgs=orgs, years_with_data=years_with_data)
-
-
-@app.route("/example")
-def example():
-    example_data = {
-        "annual": [
-            ("Bargaining climate", [("2024", "Neutral"), ("2025", "Rather favourable"), ("2026", "Rather favourable")]),
-            ("Collective bargaining coverage (%)", [("2024", "78%"), ("2025", "81%"), ("2026", "83%")]),
-            ("Collectively agreed pay increase (%)", [("2024", "3.2%"), ("2025", "4.0%"), ("2026", "3.8%")]),
-            ("Lump sum (€)", [("2024", "500 €"), ("2025", "550 €"), ("2026", "600 €")]),
-            ("Number of multi-employer agreements", [("2024", "12"), ("2025", "14"), ("2026", "15")]),
-            ("Number of single-employer agreements", [("2024", "45"), ("2025", "42"), ("2026", "40")]),
-            ("Median full-time monthly wage (€)", [("2024", "3200"), ("2025", "3350"), ("2026", "3480")]),
-            ("National inflation rate (%)", [("2024", "2.8%"), ("2025", "3.1%"), ("2026", "2.5%")]),
-            ("Sectoral productivity evolution (%)", [("2024", "1.5%"), ("2025", "1.8%"), ("2026", "1.6%")]),
-            ("Qualitative reporting", [("2024", "Wage accord"), ("2025", "Pension framework"), ("2026", "Sector renewal")]),
-        ],
-        "agreements": [
-            ("Megacorp GmbH", "Entire sector", "15-06-26", "2 years", 12000, "5.2%", "600 €", "Training & working time", "Major breakthrough"),
-            ("IndustryServices AG", "Multi-employer", "01-04-26", "1 year", 8500, "4.5%", "500 €", "Health subsidy", "Stable bargaining"),
-            ("LogiStar SE", "Single-employer", "20-07-26", "4 years", 5200, "3.8%", "400 €", "Overtime rules", "Tense negotiations"),
-            ("CarePlus e.V.", "Single-employer", "10-05-26", "2 years", 3100, "4.0%", "350 €", "Extra holidays", "Favourable outcome"),
-        ],
-        "companies": [
-            ("MegaIndustry plc", 15000, "Yes", "Yes", 12, "75-89%", "Yes", "Yes", "Strong union presence"),
-            ("ServiceFirst Ltd", 9200, "Yes", "Yes", 8, "50-74%", "Yes", "Yes", "Constructive dialogue"),
-            ("TransLog GmbH", 7400, "Yes", "No", 1, "< 10%", "No", "No", "Challenging environment"),
-            ("HealthCare Corp", 4100, "No", "Yes", 5, "25-49%", "Yes", "No", "Stable representation"),
-        ],
-    }
-    return render_template("example.html", data=example_data)
+                           orgs=orgs, years_with_data=years_with_data, notes=notes_for(org, sector))
 
 
 @app.route("/export")
@@ -939,7 +947,7 @@ def export():
     for fname in sorted(os.listdir(EXPORT_DIR), reverse=True):
         if not (fname.endswith(".csv") or fname.endswith(".xlsx")):
             continue
-        if fname in ("unicompass.xlsx", "unicompass_report.pdf", "annual_results.csv", "agreements.csv", "companies.csv", "survey_responses.csv"):
+        if fname in ("unicompass.xlsx", "unicompass_report.pdf", "annual_results.csv", "agreements.csv", "companies.csv", "notes.csv", "survey_responses.csv"):
             continue
         if fname.startswith(prefix) or (sector and sector.lower() == "all" and fname.startswith(fallback_prefix)):
             fpath = os.path.join(EXPORT_DIR, fname)
@@ -1027,31 +1035,18 @@ def survey():
     home_org = session.get("home_org") or session.get("organisation", "")
 
     if is_admin:
-        view_org = session.get("view_org")
-        target_country = session.get("view_country") or session.get("country") or "Europe"
-        target_sector = session.get("sector") or "UNI"
-        if target_sector not in ALLOWED_SECTORS and target_sector != "UNI":
-            target_sector = "UNI"
-        if target_country == "None":
-            target_country = "Europe"
-        if target_sector == "None":
-            target_sector = "UNI"
-
-        if view_org and view_org != "None" and view_org != home_org:
-            affiliate_user = get_affiliate_user_for_context(view_org, target_country, target_sector)
-            target_user = session.get("act_as_user") or affiliate_user
-            target_org = view_org
-        elif view_org == "None":
-            target_org = ""
-            target_country = ""
-            target_sector = ""
-            target_user = current_user
+        # An admin answers as itself: its own organisation, Europe and UNI (blank when unaffiliated).
+        # To answer as a tester or affiliate, the admin acts as that account (account button).
+        if session.get("view_org") == "None":
+            target_org, target_country, target_sector = "", "", ""
         else:
-            target_org = home_org
-            target_user = current_user
+            target_org, target_country, target_sector = home_org, "Europe", "UNI"
+        target_user = current_user
     else:
         user_info = get_user(current_user) if current_user else None
-        target_org = session.get("organisation", "")
+        # Survey answers carry the account's own organisation (for testers not UNI-Europe)
+        target_org = (user_info or {}).get("organisation", "") if account_type(user_info) == "tester" \
+            else session.get("organisation", "")
         target_sector = session.get("sector", "Commerce")
         if target_sector not in ALLOWED_SECTORS and target_sector != "UNI":
             target_sector = "Commerce"
@@ -1063,7 +1058,7 @@ def survey():
         q1 = request.form.get("q1_rating")
         q2 = request.form.get("q2_rating")
         q3 = request.form.get("q3_rating")
-        q4 = request.form.get("q4_text", "")
+        q4 = limit_words(request.form.get("q4_text", ""), TEXT_MAX_WORDS)
         if "show_org" in request.form:
             hide_org = 0 if request.form.get("show_org") in ("1", "true", "on", "yes") else 1
         elif "hide_org" in request.form:
@@ -1092,21 +1087,24 @@ def survey():
         else:
             hide_user = 1
 
-        save_survey_response(
-            survey_id=survey_id,
-            username=target_user,
-            organisation=target_org,
-            country=target_country,
-            sector=target_sector,
-            q1_rating=q1,
-            q2_rating=q2,
-            q3_rating=q3,
-            q4_text=q4,
-            hide_org=hide_org,
-            hide_sector=hide_sector,
-            hide_country=hide_country,
-            hide_user=hide_user,
-        )
+        # An autosave without any answer (e.g. only a privacy box ticked) must not create an empty response
+        has_answers = any([q1, q2, q3, q4]) or get_user_survey_response(survey_id, target_user)
+        if has_answers:
+            save_survey_response(
+                survey_id=survey_id,
+                username=target_user,
+                organisation=target_org,
+                country=target_country,
+                sector=target_sector,
+                q1_rating=q1,
+                q2_rating=q2,
+                q3_rating=q3,
+                q4_text=q4,
+                hide_org=hide_org,
+                hide_sector=hide_sector,
+                hide_country=hide_country,
+                hide_user=hide_user,
+            )
 
         if request.headers.get("X-Requested-With") == "XMLHttpRequest" or "application/json" in request.headers.get("Accept", ""):
             summary = get_survey_feedback_summary(survey_id)

@@ -28,7 +28,7 @@
       <!-- Mobile Context Toggle Button -->
       <button type="button" class="mobile-topbar-toggle" id="mobileContextToggle" onclick="toggleMobileContext(event)"
         aria-label="Toggle user and context settings" aria-expanded="false">
-        <span class="mobile-context-chip">{{ view_org or current_sector or 'Context' }}</span>
+        <span class="mobile-context-chip">{{ account_org if account_type == 'tester' else (view_org or current_sector or 'Context') }}</span>
         <span class="mobile-toggle-caret">▾</span>
       </button>
 
@@ -38,14 +38,14 @@
           <!-- 1. Sector Button / Dropdown -->
           {% if has_multiple_sectors %}
           <div class="topbar-dropdown" id="sectorDropdown">
-            <button type="button" class="topbar-btn" onclick="toggleTopbarDropdown('sectorMenu', event)"
-              title="Change Sector">
+            <button type="button" class="topbar-btn topbar-sector" onclick="toggleTopbarDropdown('sectorMenu', event)"
+              title="Change sector">
               <span class="topbar-label"></span>
               <span class="topbar-val">{{ current_sector }}</span>
               <span class="caret">▾</span>
             </button>
             <div class="topbar-menu" id="sectorMenu">
-              <div class="topbar-menu-header">Select Sector</div>
+              <div class="topbar-menu-header">Select sector</div>
               {% for s in available_sectors %}
               <a href="{{ url_for('set_context', sector=s, next=request.path) }}"
                 class="{% if s == current_sector %}active{% endif %}">{{ s }}</a>
@@ -53,7 +53,7 @@
             </div>
           </div>
           {% else %}
-          <div class="topbar-pill">
+          <div class="topbar-pill topbar-sector" title="Sector">
             <span class="topbar-label"></span>
             <span class="topbar-val">{{ current_sector }}</span>
           </div>
@@ -63,13 +63,13 @@
           {% if has_multiple_countries %}
           <div class="topbar-dropdown" id="countryDropdown">
             <button type="button" class="topbar-btn" onclick="toggleTopbarDropdown('countryMenu', event)"
-              title="Change Country">
+              title="Change country">
               <span class="topbar-label"></span>
               <span class="topbar-val">{{ current_country }}</span>
               <span class="caret">▾</span>
             </button>
             <div class="topbar-menu with-scroll" id="countryMenu">
-              <div class="topbar-menu-header">Select Country</div>
+              <div class="topbar-menu-header">Select country</div>
               {% for c in available_countries %}
               <a href="{{ url_for('set_context', country=c, next=request.path) }}"
                 class="{% if c == current_country %}active{% endif %}">{{ c }}</a>
@@ -87,13 +87,13 @@
           {% if has_multiple_orgs %}
           <div class="topbar-dropdown" id="orgDropdown">
             <button type="button" class="topbar-btn" onclick="toggleTopbarDropdown('orgMenu', event)"
-              title="Change Organisation">
+              title="Change organisation">
               <span class="topbar-label"></span>
               <span class="topbar-val">{{ view_org }}</span>
               <span class="caret">▾</span>
             </button>
             <div class="topbar-menu with-scroll" id="orgMenu">
-              <div class="topbar-menu-header">Select Organisation</div>
+              <div class="topbar-menu-header">Select organisation</div>
               {% for o in available_orgs %}
               <a href="{{ url_for('set_context', org=o, next=request.path) }}"
                 class="{% if o == view_org %}active{% endif %}">{{ o }}</a>
@@ -101,50 +101,52 @@
             </div>
           </div>
           {% else %}
-          <div class="topbar-pill">
+          <div class="topbar-pill"{% if account_type == 'tester' %} title="Input is shared by all testers"{% endif %}>
             <span class="topbar-label"></span>
-            <span class="topbar-val">{{ view_org or session_org }}</span>
+            <span class="topbar-val">{{ account_org if account_type == 'tester' else (view_org or session_org) }}</span>
           </div>
           {% endif %}
 
-          <!-- 4. User Button / Dropdown -->
-          {% if has_multiple_users %}
-          <div class="topbar-dropdown" id="userDropdown">
-            <button type="button" class="topbar-btn" onclick="toggleTopbarDropdown('userMenu', event)"
-              title="Post/Act as User">
-              <span class="topbar-label"></span>
-              <span class="topbar-val">{{ active_user_label }}</span>
-              <span class="caret">▾</span>
-            </button>
-            <div class="topbar-menu" id="userMenu">
-              <div class="topbar-menu-header">Act as User</div>
-              {% for u_item in available_user_items %}
-              <a href="{{ url_for('set_context', user=u_item.username, next=request.path) }}"
-                class="{% if u_item.username == active_user %}active{% endif %}">{{ u_item.label }}</a>
-              {% endfor %}
-            </div>
-          </div>
-          {% else %}
-          {% if is_admin %}
-          <a href="{{ url_for('set_context', user=current_user, next=request.path) }}" class="topbar-pill" title="Click to reset to defaults">
-            <span class="topbar-label"></span>
-            <span class="topbar-val">{{ active_user_label }}</span>
-          </a>
-          {% else %}
-          <div class="topbar-pill" title="Logged in user">
-            <span class="topbar-label"></span>
-            <span class="topbar-val">{{ active_user_label }}</span>
-          </div>
-          {% endif %}
-          {% endif %}
           {% endif %}
         </div>
 
         <div class="identity-auth">
           {% if current_user %}
+          {# 4. Account button: account type; menu with the login handle, act-as options (admins), logout #}
+          <div class="topbar-dropdown" id="accountDropdown">
+            <button type="button" class="topbar-btn topbar-account{% if acting %} acting{% endif %}"
+              onclick="toggleTopbarDropdown('accountMenu', event)" aria-haspopup="menu"
+              title="{% if acting %}Acting as {{ current_user }}{% else %}{{ current_user }}{% endif %}">
+              <span class="topbar-val">{% if acting %}Acting as {{ account_type }}{% else %}{{ account_type|capitalize }}{% endif %}</span>
+              <span class="caret">▾</span>
+            </button>
+            <div class="topbar-menu account-menu" id="accountMenu">
+              <div class="topbar-menu-header">Logged in as</div>
+              <div class="account-handle">{{ login_user }}{% if login_is_admin %} <span class="account-type">admin</span>{% endif %}</div>
+              {% if acting %}
+              <div class="topbar-menu-header">Acting as</div>
+              <div class="account-handle">{{ current_user }} <span class="account-type">{{ account_type }}</span></div>
+              {% endif %}
+              {% if login_is_admin %}
+              <div class="topbar-menu-header">Act as</div>
+              <a href="{{ url_for('act_as', user=login_user, next=request.path) }}"
+                class="{% if not acting %}active{% endif %}">Admin (own account)</a>
+              <input type="search" class="account-filter" placeholder="Filter accounts" aria-label="Filter accounts"
+                oninput="filterAccounts(this)" autocomplete="off">
+              <div class="account-list">
+                {% for a in act_as_accounts %}
+                <a href="{{ url_for('act_as', user=a.user, next=request.path) }}"
+                  class="{% if acting and a.user == current_user %}active{% endif %}"
+                  data-search="{{ a.search }}">
+                  {{ a.user }} <span class="account-type">{{ a.type }}</span></a>
+                {% endfor %}
+              </div>
+              {% endif %}
+              <a href="{{ url_for('logout') }}" class="account-logout">Logout</a>
+            </div>
+          </div>
           <button type="button" class="topbar-help-btn" onclick="openAssistance()" aria-haspopup="dialog"
             title="Assistance" aria-label="Assistance">?</button>
-          <a href="{{ url_for('logout') }}" class="topbar-auth-link" title="{{ current_user }}">Logout</a>
           {% else %}
           <a href="{{ url_for('login') }}" class="topbar-auth-link">Login</a>
           {% endif %}
@@ -162,7 +164,6 @@
           {% elif current_page == url_for('annual_results') %}Annual results
           {% elif current_page == url_for('agreements') %}Major agreements
           {% elif current_page == url_for('companies') %}Major companies
-          {% elif current_page == url_for('example') %}Example
           {% elif current_page == url_for('export') %}Export
           {% elif enable_survey and current_page == url_for('survey') %}Ad hoc survey
           {% elif is_admin and current_page == url_for('admin') %}Admin
@@ -183,7 +184,6 @@
         ('annual_results', 'Annual results'),
         ('agreements', 'Major agreements'),
         ('companies', 'Major companies'),
-        ('example', 'Example'),
         ('export', 'Export'),
         ] %}
         {% for route, label in nav_pages %}
@@ -262,10 +262,10 @@
 
       <h4>Calculate relative increase from absolute increase</h4>
       <p class="calc-row">
-        <label for="calcAmount">Increase</label>
-        <input type="text" id="calcAmount" class="calc-input" oninput="calcRelativeIncrease()" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other">
+        <label for="calcAmount">Absolute increase</label>
+        <input type="text" id="calcAmount" class="calc-input" placeholder="€" oninput="calcRelativeIncrease()" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other">
         <label for="calcBase">Base</label>
-        <input type="text" id="calcBase" class="calc-input calc-wide" placeholder="e.g. hourly/monthly wage"
+        <input type="text" id="calcBase" class="calc-input calc-wide" placeholder="hourly/monthly wage"
           oninput="calcRelativeIncrease()" autocomplete="off" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other">
       </p>
       <p class="calc-row">Relative increase: <strong id="calcRelativeResult">—</strong>
@@ -275,24 +275,25 @@
 
       <h4>Documents</h4>
       {% if assistance_docs %}
-      {% for label, files in assistance_docs %}
-      <p>{{ label }}:
-        {% for f in files %}<a href="{{ url_for('serve_document', filename=f) }}" class="doc-link">{{ f.rsplit('.', 1)[-1]|upper }}</a>{% endfor %}
-      </p>
-      {% endfor %}
+      <div class="doc-grid">
+        {% for label, files in assistance_docs %}
+        <span>{{ label }}</span>
+        <span>{% for f in files %}<a href="{{ url_for('serve_document', filename=f) }}" class="doc-link">{{ f.rsplit('.', 1)[-1]|upper }}</a>{% endfor %}</span>
+        {% endfor %}
+      </div>
       {% else %}
       <p>No documents are available yet.</p>
       {% endif %}
 
       <h4>Contact</h4>
       <p>Email: <a href="mailto:{{ support_email }}">{{ support_email }}</a></p>
-      <p><a href="{{ booking_url }}" target="_blank" rel="noopener noreferrer">Schedule a 20-minute support call</a></p>
+      <p>Online support: <a href="{{ booking_url }}" target="_blank" rel="noopener noreferrer">schedule a 20-minute call</a></p>
 
-      <h4>Data references (Eurostat)</h4>
-      <p>Quarterly employment (main industries): <a href="https://ec.europa.eu/eurostat/databrowser/product/page/namq_10_a10_e" target="_blank" rel="noopener noreferrer">namq_10_a10_e</a></p>
-      <p>Annual employment (detailed industries): <a href="https://ec.europa.eu/eurostat/databrowser/product/page/nama_10_a64_e" target="_blank" rel="noopener noreferrer">nama_10_a64_e</a></p>
-      <p>Sectoral productivity: <a href="https://ec.europa.eu/eurostat/databrowser/product/page/nama_10_lp_a21" target="_blank" rel="noopener noreferrer">nama_10_lp_a21</a></p>
-      <p>Monthly HICP inflation: <a href="https://ec.europa.eu/eurostat/databrowser/product/page/prc_hicp_minr" target="_blank" rel="noopener noreferrer">prc_hicp_minr</a></p>
+      <h4>Data references</h4>
+      <p>Quarterly employment (main industries): <a href="https://ec.europa.eu/eurostat/databrowser/product/page/namq_10_a10_e" target="_blank" rel="noopener noreferrer">namq_10_a10_e</a> (Eurostat)</p>
+      <p>Annual employment (detailed industries): <a href="https://ec.europa.eu/eurostat/databrowser/product/page/nama_10_a64_e" target="_blank" rel="noopener noreferrer">nama_10_a64_e</a> (Eurostat)</p>
+      <p>Sectoral productivity: <a href="https://ec.europa.eu/eurostat/databrowser/product/page/nama_10_lp_a21" target="_blank" rel="noopener noreferrer">nama_10_lp_a21</a> (Eurostat)</p>
+      <p>Monthly HICP inflation: <a href="https://ec.europa.eu/eurostat/databrowser/product/page/prc_hicp_minr" target="_blank" rel="noopener noreferrer">prc_hicp_minr</a> (Eurostat)</p>
     </div>
   </div>
   {% endif %}

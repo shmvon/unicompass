@@ -3,12 +3,13 @@
 Convert an exported UNI Compass database to the current data model.
 
 Reads the input database read-only, writes a converted copy, and applies the migrations in
-migrations.py (median variable names, Finance -> Insurance, numeric agreement durations).
+migrations.py (median variable names, Finance data to Banking (France: Insurances), sector
+Insurance renamed Insurances, numeric agreement durations, figures stored as numbers instead of text).
 The input file is never modified.
 
 Usage (from the repository root, unicompass-gh/):
     python tools/convert_db.py --input <exported.db> --output data/unicompass.db
-    python tools/convert_db.py --input <exported.db> --output <file> --finance-target Banking --force
+    python tools/convert_db.py --input <exported.db> --output <file> --force
 
 Requires: Python 3 standard library only.
 Input:    an SQLite database downloaded from the admin page (Download .db) or the FTP volume.
@@ -21,7 +22,7 @@ import sqlite3
 import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-from migrations import migrate, LEGACY_FINANCE_TARGET  # noqa: E402
+from migrations import migrate  # noqa: E402
 
 
 def summarise(conn):
@@ -40,8 +41,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--input", required=True, help="exported database (read-only)")
     parser.add_argument("--output", required=True, help="path of the converted database")
-    parser.add_argument("--finance-target", default=LEGACY_FINANCE_TARGET, choices=["Banking", "Insurance"],
-                        help="sector that receives the legacy Finance rows (default: %(default)s)")
     parser.add_argument("--force", action="store_true", help="overwrite --output if it exists")
     args = parser.parse_args()
 
@@ -67,7 +66,7 @@ def main():
         print("Before conversion:")
         print("\n".join(summarise(dst)))
         with dst:
-            changes = migrate(dst, finance_target=args.finance_target)
+            changes = migrate(dst)
         print("Changes:")
         for key, n in changes.items():
             print(f"  {key:<26} {n:>5}")

@@ -102,9 +102,11 @@ SECRET_KEY = _resolve_secret_key()
 ENABLE_SURVEY = os.environ.get("ENABLE_SURVEY", "true").lower() in ("1", "true", "yes")
 ENABLE_SAVE_BUTTON = os.environ.get("ENABLE_SAVE_BUTTON", "true").lower() in ("1", "true", "yes")
 LOGOS_DIR = os.environ.get("LOGOS_DIR", os.path.join(BASE_DIR, "logos"))
-ALLOWED_SECTORS = ["Commerce", "Banking", "Insurance", "ICT"]
-# Legacy sector names in users.csv that grant access to several sectors.
-SECTOR_ALIASES = {"Finance": ["Banking", "Insurance"]}
+ALLOWED_SECTORS = ["Commerce", "Banking", "Insurances", "ICT"]
+# UNI: the fictional sector of UNI Europa (organisation UNI-Europe). Institutional testers work on
+# the UNI data of UNI-Europe; a tester's own organisation (OECD, ETUI, ...) is only a label.
+TEST_SECTOR = "UNI"
+UNI_ORGANISATION = "UNI-Europe"
 
 # Support contacts shown on the home page and in the assistance pop-up
 SUPPORT_EMAIL = "uni-compass@kuleuven.be"
@@ -119,5 +121,15 @@ BOOKING_URL = os.environ.get(
 ASSISTANCE_DOCUMENTS = [
     ("AI prompt", ["unicompass_ai_prompt.md", "unicompass_ai_prompt.txt"]),
     ("Questionnaire", ["unicompass_questionnaire.pdf", "unicompass_questionnaire.pptx"]),
+    ("Sample export", ["unicompass_sample_report.pdf"]),
 ]
+
+# Reporting years shown in the tables, the progress overview and the PDF report,
+# and the year opened by default. Update both before a new round.
+YEARS = list(range(2024, 2028))
+DEFAULT_YEAR = 2026
+
+# Word limits: the notes field under each table, and every other free-text field
+NOTES_MAX_WORDS = 1000
+TEXT_MAX_WORDS = 100
 

@@ -1,6 +1,7 @@
 {% extends "layout.html" %}
 {% block title %}— Major Companies{% endblock %}
 {% block content %}
+{% from "_macros.html" import row_actions %}
 {# Admin viewing indicator banner #}
 {% if is_admin and view_org == 'None' %}
 <p class="viewing-banner">Viewing as: <strong>Unaffiliated (Admin)</strong></p>
@@ -10,8 +11,8 @@
 
 {# Page introduction #}
 <div class="page-intro">
-  <p>Enter data from the <strong>largest companies</strong> within the sector, regardless of agreements or union
-    presence. Entries will be automatically sorted by the number of workers.</p>
+  <p>Enter data from the <strong>largest companies</strong> within the sector (<strong>{{ current_sector }}</strong>),
+    regardless of agreements or union presence. Entries will be automatically sorted by the number of workers.</p>
 </div>
 
 {# Major companies entry form #}
@@ -70,7 +71,7 @@
             <span class="var-def" data-def="Presence of a European works council (EWC).">EWC</span>
           </th>
           <th class="tbl-header">
-            <span class="var-def" data-def="Comments. Max. 40 words.">Comments</span>
+            <span class="var-def" data-def="Comments. Max {{ text_max_words }} words.">Comments</span>
           </th>
         </tr>
       </thead>
@@ -92,7 +93,7 @@
           <td class="tbl-cell center">
             <input type="text" name="workers_{{ i }}"
               value="{{ row.get('workers') if row.get('workers') is not none else '' }}" class="input-cell-center"
-              style="width:65px;" placeholder="#" maxlength="20" oninput="validateIntegerInput(this)">
+              style="width:65px;" placeholder="#" maxlength="20" inputmode="numeric" oninput="validateIntegerInput(this)">
           </td>
 
           {# MNC presence #}
@@ -126,7 +127,7 @@
             <input type="text" name="number_of_unions_{{ i }}"
               value="{{ row.get('number_of_unions') if row.get('number_of_unions') is not none else '' }}"
               class="input-cell-center" style="width:55px;" placeholder="#" maxlength="20"
-              oninput="validateIntegerInput(this)">
+              inputmode="numeric" oninput="validateIntegerInput(this)">
           </td>
 
           {# Union density range #}
@@ -170,7 +171,7 @@
           {% set _cmt_count = _cmt_words|length %}
           <td class="tbl-cell center" style="padding:0.2rem; text-align:center;">
             <button type="button" class="report-btn active-editing" id="popupBtn_comment_{{ i }}"
-              onclick="openPopup('comment_{{ i }}', 40)" {% if _cmt_raw
+              onclick="openPopup('comment_{{ i }}', {{ text_max_words }})" {% if _cmt_raw
               %}data-def="{{ (_cmt_title + '\n\n' + _cmt_content) if _cmt_title and _cmt_content else _cmt_raw }}" {%
               endif %}>
               <span id="popupTitle_comment_{{ i }}">
@@ -193,19 +194,13 @@
     </table>
   </div>
 
-  {# Row control buttons: Add row and Remove row #}
-  <div style="margin-top:0.5rem; display:flex; align-items:center; gap:0.4rem;">
-    <span id="addCompanyRow" class="add-row-btn" onclick="addCompanyRow()">+ Add row</span>
-    <span id="removeCompanyRow" class="remove-row-btn" onclick="removeCompanyRow()" style="display:none;">- Remove
-      row</span>
-  </div>
-
-  {% if enable_save_button %}
-  {# Form save button #}
-  <div class="form-actions">
-    <button type="submit" class="btn-save">Save</button>
-  </div>
-  {% endif %}
+  {# Button row: add and remove row, Notes, Save #}
+  {% call row_actions(notes, enable_save_button) %}
+  <span id="addCompanyRow" class="add-row-btn" onclick="addCompanyRow()">+ Add row</span>
+  <span id="removeCompanyRow" class="remove-row-btn" onclick="removeCompanyRow()" style="display:none;">- Remove
+    row</span>
+  {% endcall %}
+  {% include "_notes.html" %}
 </form>
 
 <script>

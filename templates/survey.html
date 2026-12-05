@@ -6,11 +6,10 @@
 {% endblock %}
 
 {% block content %}
+{% from "_macros.html" import row_actions %}
 {# Admin viewing indicator banner #}
 {% if is_admin and view_org == 'None' %}
 <p class="viewing-banner">Viewing as: <strong>Unaffiliated (Admin)</strong></p>
-{% elif view_org and view_org != session_org and view_org != 'None' %}
-<p class="viewing-banner">Viewing: <strong>{{ view_org }}</strong>{% if target_user and target_user != current_user %} (Posting as: <strong>{{ target_user }}</strong>){% else %} (Posting as: <strong>{{ current_user }}</strong>){% endif %}</p>
 {% endif %}
 
 {# Page introduction above the table #}
@@ -82,7 +81,7 @@
         <tr>
           <td class="q-content-cell">
             <div>Rate the <strong>value of annual reports</strong> with bargaining results across Europe for
-              your organisation?</div>
+              your organisation.</div>
             <div class="star-rating-row">
               <div class="star-rating-control" data-q="q3">
                 {% for star in range(5, 0, -1) %}
@@ -106,8 +105,10 @@
         <tr>
           <td class="q-content-cell" style="vertical-align: top;">
             <div>Would you like to share other <strong>ideas, comments or suggestions</strong>?</div>
-            <textarea id="q4_text" name="q4_text" class="survey-textarea" rows="4"
+            <textarea id="q4_text" name="q4_text" class="survey-textarea" rows="4" data-max-words="{{ text_max_words }}"
+              data-count-target="q4Count"
               placeholder="Share any ideas, observations, suggestions or feedback for the ongoing development of UNI-COMPASS...">{{ saved.get('q4_text', '') }}</textarea>
+            <span class="word-count" id="q4Count"></span>
 
             {# Privacy settings checkboxes #}
             <div class="privacy-checkboxes">
@@ -185,14 +186,8 @@
     </table>
   </div>
 
-  {# Action Buttons below table #}
-  {% if enable_save_button %}
-  <div class="survey-actions">
-    <button type="submit" id="save-survey-btn" class="btn-action-primary">
-      Save
-    </button>
-  </div>
-  {% endif %}
+  {# Button row: Save (no notes field here: question 4 already takes general comments) #}
+  {% call row_actions(None, enable_save_button) %}{% endcall %}
 </form>
 
 <script>

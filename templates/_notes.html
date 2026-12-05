@@ -1,0 +1,12 @@
+{# Notes: one shared text per organisation and sector, shown under every table.
+   Expects: notes (text; None hides the panel). Must sit inside the page's data-entry form,
+   so autosave sends it along. The Notes button in the row above opens and closes it. #}
+{% if notes is not none %}
+<div class="notes-panel" id="notesPanel">
+  <p class="notes-hint">Notes are visible to the administrators and anybody with your login. Use it for general,
+    overarching comments across input tables and years.</p>
+  <textarea name="notes" id="notesInput" class="notes-input" rows="6" aria-label="Notes"
+    data-max-words="{{ notes_max_words }}" data-count-target="notesCount">{{ notes }}</textarea>
+  <span class="word-count" id="notesCount"></span>
+</div>
+{% endif %}

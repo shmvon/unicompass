@@ -1,0 +1,15 @@
+{# Button row under a table: the page's own buttons (add/remove row) go in the call block,
+   followed by Notes (opens and closes the notes panel) and Save.
+   Usage: {% call row_actions(notes, enable_save_button) %}...{% endcall %} #}
+{% macro row_actions(notes, enable_save_button) %}
+<div class="row-actions">
+  {{ caller() }}
+  {% if notes is not none %}
+  <button type="button" class="row-btn notes-toggle" aria-controls="notesPanel" aria-expanded="true"
+    onclick="toggleNotes(this)">Notes</button>
+  {% endif %}
+  {% if enable_save_button %}
+  <button type="submit" class="row-btn row-btn-save">Save</button>
+  {% endif %}
+</div>
+{% endmacro %}

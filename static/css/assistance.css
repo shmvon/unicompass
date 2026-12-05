@@ -1,5 +1,5 @@
 /* Assistance pop-up and its icon in the top bar.
-   Two font sizes only: heading (1rem) and body (0.85rem). No boxes, dividers or bullets. */
+   Three font sizes: title (1.2rem), section headings (1rem) and body (0.85rem). No boxes, dividers or bullets. */
 
 .topbar-help-btn {
   display: inline-flex;
@@ -42,6 +42,10 @@
   margin: 0;
   font-size: 1rem;
   color: #1a3a5c;
+}
+
+.assistance-card h3 {
+  font-size: 1.2rem;
 }
 
 .assistance-card h4 {
@@ -128,4 +132,13 @@
   .assistance-card {
     min-width: 0;
   }
+}
+
+/* Documents: type of document in the first column, download links in the second */
+.doc-grid {
+  display: grid;
+  grid-template-columns: max-content auto;
+  column-gap: 1.2rem;
+  row-gap: 0.25rem;
+  margin: 0.25rem 0;
 }

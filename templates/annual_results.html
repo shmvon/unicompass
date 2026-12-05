@@ -1,6 +1,7 @@
 {% extends "layout.html" %}
 {% block title %}— Annual Results{% endblock %}
 {% block content %}
+{% from "_macros.html" import row_actions %}
 {# Admin viewing indicator banner #}
 {% if is_admin and view_org == 'None' %}
 <p class="viewing-banner">Viewing as: <strong>Unaffiliated (Admin)</strong></p>
@@ -10,8 +11,8 @@
 
 {# Page introduction & Heatmap legend #}
 <div class="page-intro">
-  <p>The annual results cover <strong>aggregate figures</strong> for your organisation and sector, based on the
-    <strong>median worker</strong>.</p>
+  <p>The annual results cover <strong>aggregate figures</strong> for your organisation and sector
+    (<strong>{{ current_sector }}</strong>), based on the <strong>median worker</strong>.</p>
   <p>Enter 0 for a zero amount, such as no lump sum. Leave a cell empty when the figure is unknown. Open columns to add
     comments.</p>
   <p>
@@ -40,7 +41,7 @@
 <form method="POST" id="annual-results-form" class="data-entry-form">
   {% if view_org and view_org != 'None' %}<input type="hidden" name="org" value="{{ view_org }}">{% endif %}
   {% set latest_year = years[-1] %}
-  {% set default_open = 2026 if 2026 in years else latest_year %}
+  {% set default_open = default_year if default_year in years else latest_year %}
 
   {# Variable definitions, one line each (tooltips keep line breaks; \n starts a new line) #}
   {% set var_defs = {
@@ -283,14 +284,17 @@
             <input type="text" name="value_{{ var_key }}_{{ y }}" value="{{ val if val is not none else '' }}" class="cell-num row-{{ var_key }}"
               style="width:75px; padding:0.25rem; border:1px solid #ccc; border-radius:3px; text-align:center; font-size:0.8rem; {{ bg }}{% if row_mode == 'qual' %} display:none;{% endif %}"
               maxlength="15" placeholder="{% if is_pct %}%{% elif is_eur %}€{% else %}#{% endif %}"
-              oninput="{% if is_pct %}validatePercentInput(this){% elif is_eur %}validateDecimalInput(this, false){% else %}validateIntegerInput(this){% endif %}">
+              {% if var_key == 'collective_bargaining_coverage' %}inputmode="decimal" oninput="validateDecimalInput(this, false)"
+              {% elif is_pct %}oninput="validatePercentInput(this)"
+              {% elif is_eur %}inputmode="decimal" oninput="validateAmountInput(this)" onchange="normaliseAmountInput(this)"
+              {% else %}inputmode="numeric" oninput="validateIntegerInput(this)"{% endif %}>
             {% endif %}
           </td>
           <td id="cmtCell{{ var_key }}_{{ y }}"
             style="padding:0.2rem; border-bottom:1px solid #ddd; text-align:center; vertical-align:middle;{% if y != default_open %} display:none;{% endif %}">
             <input type="text" name="comment_{{ var_key }}_{{ y }}" value="{{ cmt }}" class="row-{{ var_key }}"
               style="width:135px; padding:0.25rem; border:1px solid #ccc; border-radius:3px; font-size:0.8rem;"
-              maxlength="80">
+              data-max-words="{{ text_max_words }}">
           </td>
           {% endif %}
           {% endfor %}
@@ -299,11 +303,8 @@
       </tbody>
     </table>
   </div>
-  {% if enable_save_button %}
-  <div class="form-actions">
-    <button type="submit" class="btn-save">Save</button>
-  </div>
-  {% endif %}
+  {% call row_actions(notes, enable_save_button) %}{% endcall %}
+  {% include "_notes.html" %}
 </form>
 
 {# Qualitative reporting modal dialog #}
@@ -317,7 +318,7 @@
     <p style="font-size:0.8rem; color:#555; margin-bottom:0.8rem; line-height:1.4;">
       Short description of the general context and outcomes of collective bargaining for this year (e.g. framework
       agreements, non-wage bargaining (training, employment, pensions), institutional and political factors,
-      industrial action). Max 80 words.
+      industrial action). Max {{ text_max_words }} words.
     </p>
     <label for="reportModalTitle"
       style="font-weight:600; margin-bottom:0.25rem; font-size:0.8rem; color:#444; display:block;">Short title / summary
@@ -326,9 +327,9 @@
       style="width:100%; padding:0.4rem; border:1px solid #ccc; border-radius:4px; font-size:0.85rem; margin-bottom:0.8rem; box-sizing:border-box;">
     <div style="margin-bottom:0.3rem; display:flex; justify-content:space-between; font-size:0.75rem; color:#666;">
       <label for="reportModalTextarea" style="font-weight:600; margin:0;">Report text:</label>
-      <span id="reportWordCountDisplay" style="font-weight:600;">0 / 80 words</span>
+      <span id="reportWordCountDisplay" style="font-weight:600;">0 / {{ text_max_words }} words</span>
     </div>
-    <textarea id="reportModalTextarea" rows="6" placeholder="Type qualitative report here (max 80 words)..."
+    <textarea id="reportModalTextarea" rows="6" placeholder="Type qualitative report here (max {{ text_max_words }} words)..."
       style="width:100%; padding:0.5rem; border:1px solid #ccc; border-radius:4px; font-size:0.85rem; resize:vertical; line-height:1.4; box-sizing:border-box;"
       oninput="handleReportInput(this)"></textarea>
     <div class="popup-actions" style="margin-top:1rem;">
@@ -344,6 +345,7 @@
   openYears.add({{ default_open }});
 
   var activeReportYear = null;
+  var REPORT_MAX_WORDS = {{ text_max_words }};
 
   // Word count calculation
   function countWords(str) {
@@ -351,26 +353,14 @@
     return str.trim().split(/\s+/).filter(function (w) { return w.length > 0; }).length;
   }
 
-  // Modal live word counter and truncation for 80-word limit
+  // Modal live word counter and truncation at the word limit (line breaks are kept)
   function handleReportInput(textarea) {
-    var val = textarea.value;
-    var words = val.trim().split(/\s+/).filter(function (w) { return w.length > 0; });
-    var count = (words.length === 1 && words[0] === "") ? 0 : words.length;
+    var r = limitWordsValue(textarea.value, REPORT_MAX_WORDS);
+    if (r.cut) textarea.value = r.text;
     var display = document.getElementById('reportWordCountDisplay');
-
-    if (count > 80) {
-      var truncated = words.slice(0, 80).join(' ');
-      textarea.value = truncated;
-      count = 80;
-      if (display) {
-        display.textContent = '80 / 80 words (limit reached)';
-        display.style.color = '#c00';
-      }
-    } else {
-      if (display) {
-        display.textContent = count + ' / 80 words';
-        display.style.color = count >= 75 ? '#d97706' : '#666';
-      }
+    if (display) {
+      display.textContent = r.count + ' / ' + REPORT_MAX_WORDS + ' words' + (r.count >= REPORT_MAX_WORDS ? ' (limit reached)' : '');
+      display.style.color = r.count >= REPORT_MAX_WORDS ? '#c00' : (r.count >= REPORT_MAX_WORDS - 5 ? '#d97706' : '#666');
     }
   }
 
@@ -415,12 +405,9 @@
     var textarea = document.getElementById('reportModalTextarea');
     var text = textarea.value.trim();
 
-    var words = text.split(/\s+/).filter(function (w) { return w.length > 0; });
-    if (words.length > 80) {
-      text = words.slice(0, 80).join(' ');
-      words = words.slice(0, 80);
-    }
-    var count = (words.length === 1 && words[0] === "") ? 0 : words.length;
+    var limited = limitWordsValue(text, REPORT_MAX_WORDS);
+    text = limited.text;
+    var count = limited.count;
 
     var combined = '';
     if (title || text) {

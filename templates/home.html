@@ -1,6 +1,7 @@
 {% extends "layout.html" %}
 {% block title %}— Home{% endblock %}
 {% block content %}
+{% from "_macros.html" import row_actions %}
 {# Admin viewing indicator banner #}
 {% if is_admin and view_org == 'None' %}
 <p class="viewing-banner">Viewing as: <strong>Unaffiliated (Admin)</strong></p>
@@ -11,9 +12,10 @@
 {# Page introduction & instructions #}
 <div class="page-intro">
   <p>
-    Welcome to <strong>UNI-COMPASS</strong>, an instrument to track collective bargaining in your sector. <strong>UNI
-      Europa</strong> will aggregate inputs annually to describe evolutions across Europe for its affiliated unions, in
-    order to have a structured base for discussion.
+    Welcome to <strong>UNI-COMPASS</strong>, an instrument to track collective bargaining in your sector
+    (<strong>{{ current_sector }}</strong>). <strong>UNI Europa</strong> will aggregate inputs annually to follow up
+    trends across Europe for its affiliated unions, and to present a structured base for discussion on collective
+    bargaining evolutions.
   </p>
   <p>
     Complete the tables for each of the three main sections: <a
@@ -22,7 +24,9 @@
       href="{{ url_for('agreements', org=view_org) if is_admin and view_org and view_org != 'None' else url_for('agreements') }}"
       style="color:#1a3a5c; font-weight:600; text-decoration:underline;">major agreements</a> and <a
       href="{{ url_for('companies', org=view_org) if is_admin and view_org and view_org != 'None' else url_for('companies') }}"
-      style="color:#1a3a5c; font-weight:600; text-decoration:underline;">major companies</a>. Input is saved automatically.
+      style="color:#1a3a5c; font-weight:600; text-decoration:underline;">major companies</a>. Provide the best input
+    available and according to your own judgement. This means there is some margin for approximations. The aim of this
+    platform is information exchange rather than calculations, comparisons or accountancy.
   </p>
   <p>Use the <strong>comment boxes</strong> for context, such as how a figure was estimated.</p>
   <p>For <strong>assistance</strong> options and tools, click <strong>?</strong> in the top bar.</p>
@@ -108,6 +112,14 @@
 </tbody>
 </table>
 </div>
+{# Notes: saved through /notes, as the home page has no data form of its own #}
+{% if notes is not none %}
+<form method="POST" id="notes-form" class="data-entry-form" action="{{ url_for('notes') }}">
+  {% if is_admin and view_org and view_org != 'None' %}<input type="hidden" name="org" value="{{ view_org }}">{% endif %}
+  {% call row_actions(notes, enable_save_button) %}{% endcall %}
+  {% include "_notes.html" %}
+</form>
+{% endif %}
 {# Organisation logos #}
 <div
   style="display:flex; align-items:left; justify-content:left; gap:1.5rem; margin-top:3.0rem; margin-bottom:1.2rem; flex-wrap:wrap;">

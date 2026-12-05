@@ -10,8 +10,9 @@
 
 {# Page introduction #}
 <div class="page-intro">
-  <p>Download data as CSV (per table) or XLSX (combined workbook). Files are automatically generated and
-    kept up to date. You can also generate and download a comprehensive PDF report below.</p>
+  <p>Download data for your sector (<strong>{{ current_sector }}</strong>) as CSV (per table) or XLSX (combined
+    workbook). Files are automatically generated and kept up to date. You can also generate and download a
+    comprehensive PDF report below.</p>
 </div>
 
 {# Export files table listing available CSV and XLSX files #}
@@ -51,7 +52,7 @@
   </a>
   <a href="{{ url_for('export_pdf', org=view_org) if is_admin and view_org and view_org != 'None' else url_for('export_pdf') }}" id="generate-pdf-btn"
     class="btn-action-success">
-    Generate PDF Report
+    Generate PDF report
   </a>
 </div>
 {% endblock %}

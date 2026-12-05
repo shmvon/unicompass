@@ -1,6 +1,7 @@
 {% extends "layout.html" %}
 {% block title %}— Major Agreements{% endblock %}
 {% block content %}
+{% from "_macros.html" import row_actions %}
 {# Admin viewing indicator banner #}
 {% if is_admin and view_org == 'None' %}
 <p class="viewing-banner">Viewing as: <strong>Unaffiliated (Admin)</strong></p>
@@ -10,8 +11,8 @@
 
 {# Page introduction #}
 <div class="page-intro">
-  <p>List up to ten <strong>wage agreements</strong> that your organisation considers <strong>important and
-      representative</strong>, whether they are weak or strong.</p>
+  <p>List up to ten <strong>wage agreements</strong> in your sector (<strong>{{ current_sector }}</strong>) that your
+    organisation considers <strong>important and representative</strong>, whether they are weak or strong.</p>
   <p>Record each agreement under the year in which it was signed with the full wage increase and duration in case of a
     multi-year agreement (do not annualise). Enter 0 for a zero amount and leave a cell empty when the figure is
     unknown.</p>
@@ -72,11 +73,11 @@
           </th>
           <th class="tbl-header">
             <span class="var-def"
-              data-def="Exceptional or agenda-setting provisions in the same agreement, such as changes in working time. Not separate routine agreements. Max 40 words.">Other
+              data-def="Exceptional or agenda-setting provisions in the same agreement, such as changes in working time. Not separate routine agreements. Max {{ text_max_words }} words.">Other
               aspects</span>
           </th>
           <th class="tbl-header">
-            <span class="var-def" data-def="Comments. Max. 20 words.">Comments</span>
+            <span class="var-def" data-def="Comments. Max {{ text_max_words }} words.">Comments</span>
           </th>
         </tr>
       </thead>
@@ -114,11 +115,11 @@
               oninput="validateDateInput(this)">
           </td>
 
-          {# Duration of agreement in years (legacy bracket labels such as "3-5 years" show until overwritten) #}
+          {# Duration of agreement in years #}
           <td class="tbl-cell center">
-            <input type="text" name="duration_{{ i }}" value="{{ row.get('duration') or '' }}"
+            <input type="text" name="duration_{{ i }}" value="{{ row.get('duration') if row.get('duration') is not none else '' }}"
               class="input-cell-center" style="width:70px;" placeholder="years" maxlength="10"
-              oninput="validateDecimalInput(this, false)">
+              inputmode="decimal" oninput="validateDecimalInput(this, false)">
           </td>
 
           {# Number of workers affected #}
@@ -126,7 +127,7 @@
             <input type="text" name="workers_affected_{{ i }}"
               value="{{ row.get('workers_affected') if row.get('workers_affected') is not none else '' }}"
               class="input-cell-center" style="width:70px;" placeholder="#" maxlength="20"
-              oninput="validateIntegerInput(this)">
+              inputmode="numeric" oninput="validateIntegerInput(this)">
           </td>
 
           {# Percentage pay increase #}
@@ -141,7 +142,8 @@
           <td class="tbl-cell center">
             <input type="text" name="lump_sum_{{ i }}"
               value="{{ row.get('lump_sum') if row.get('lump_sum') is not none else '' }}" class="input-cell-center"
-              style="width:70px;" placeholder="€" maxlength="20" oninput="validateDecimalInput(this, false)">
+              style="width:70px;" placeholder="€" maxlength="20" inputmode="decimal"
+              oninput="validateAmountInput(this)" onchange="normaliseAmountInput(this)">
           </td>
 
           {# Other aspects modal popup trigger #}
@@ -154,7 +156,7 @@
           {% set _oc_count = _oc_words|length %}
           <td class="tbl-cell center" style="padding:0.2rem; text-align:center;">
             <button type="button" class="report-btn active-editing" id="popupBtn_other_changes_{{ i }}"
-              onclick="openPopup('other_changes_{{ i }}', 40)" {% if _oc_raw
+              onclick="openPopup('other_changes_{{ i }}', {{ text_max_words }})" {% if _oc_raw
               %}data-def="{{ (_oc_title + '\n\n' + _oc_content) if _oc_title and _oc_content else _oc_raw }}" {% endif
               %}>
               <span id="popupTitle_other_changes_{{ i }}">
@@ -183,7 +185,7 @@
           {% set _cmt_count = _cmt_words|length %}
           <td class="tbl-cell center" style="padding:0.2rem; text-align:center;">
             <button type="button" class="report-btn active-editing" id="popupBtn_comment_{{ i }}"
-              onclick="openPopup('comment_{{ i }}', 20)" {% if _cmt_raw
+              onclick="openPopup('comment_{{ i }}', {{ text_max_words }})" {% if _cmt_raw
               %}data-def="{{ (_cmt_title + '\n\n' + _cmt_content) if _cmt_title and _cmt_content else _cmt_raw }}" {%
               endif %}>
               <span id="popupTitle_comment_{{ i }}">
@@ -206,19 +208,13 @@
     </table>
   </div>
 
-  {# Row control buttons: Add row and Remove row #}
-  <div style="margin-top:0.5rem; display:flex; align-items:center; gap:0.4rem;">
-    <span id="addAgreementRow" class="add-row-btn" onclick="addAgreementRow()">+ Add row</span>
-    <span id="removeAgreementRow" class="remove-row-btn" onclick="removeAgreementRow()" style="display:none;">- Remove
-      row</span>
-  </div>
-
-  {% if enable_save_button %}
-  {# Form save button #}
-  <div class="form-actions">
-    <button type="submit" class="btn-save">Save</button>
-  </div>
-  {% endif %}
+  {# Button row: add and remove row, Notes, Save #}
+  {% call row_actions(notes, enable_save_button) %}
+  <span id="addAgreementRow" class="add-row-btn" onclick="addAgreementRow()">+ Add row</span>
+  <span id="removeAgreementRow" class="remove-row-btn" onclick="removeAgreementRow()" style="display:none;">- Remove
+    row</span>
+  {% endcall %}
+  {% include "_notes.html" %}
 </form>
 
 <script>

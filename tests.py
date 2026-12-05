@@ -20,7 +20,39 @@ from models import (
     get_survey_feedback_summary, get_survey
 )
 
+# Accounts used only by the tests, added to the scratch users.csv (long format: one row per combination)
+TEST_ACCOUNTS = [
+    # An affiliate covering two sectors in one country
+    ("BE-ACV", "1234", "ACV", "0", "Belgium", "Banking"),
+    ("BE-ACV", "1234", "ACV", "0", "Belgium", "Insurances"),
+    # A union in two countries: one organisation name per country; two different PINs
+    ("MULTI-Union", "4321", "Union M AT", "0", "Austria", "Commerce"),
+    ("MULTI-Union", "4322", "Union M DE", "0", "Germany", "Commerce"),
+    ("MULTI-Union", "4322", "Union M DE", "0", "Germany", "Banking"),
+    # Testers with their own PIN (the live testers' PIN stays out of the public repository)
+    ("TEST-Tester-1", "5151", "Tester org 1", "0", "Europe", "UNI"),
+    ("TEST-Tester-2", "5252", "Tester org 2", "0", "France", "UNI"),
+]
+
+
 class UniCompassTestCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # The tests write data and accounts: only ever into a scratch data folder
+        from config import DATA_DIR, BASE_DIR
+        if os.path.abspath(DATA_DIR) == os.path.abspath(os.path.join(BASE_DIR, "data")):
+            raise unittest.SkipTest("Run the tests with a scratch DATA_DIR (see project/_instructions/05_local_run_and_ports.md)")
+        import csv
+        from auth import _ensure_users_csv
+        path = _ensure_users_csv()
+        with open(path, newline="", encoding="utf-8") as f:
+            present = {(r["user"], r["organisation"], r["country"], r["sector"]) for r in csv.DictReader(f)}
+        with open(path, "a", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            for row in TEST_ACCOUNTS:
+                if (row[0], row[2], row[4], row[5]) not in present:
+                    writer.writerow(row)
+
     def setUp(self):
         app.config["TESTING"] = True
         app.config["WTF_CSRF_ENABLED"] = False
@@ -36,11 +68,12 @@ class UniCompassTestCase(unittest.TestCase):
         self.assertTrue(u["is_admin"])
         self.assertIn("Commerce", u["sectors"])
 
-        # Check BE-ACV-Finance
-        u2 = authenticate("BE-ACV-Finance", "1234")
+        # Check BE-ACV
+        u2 = authenticate("BE-ACV", "1234")
         self.assertIsNotNone(u2)
         self.assertEqual(u2["organisation"], "ACV")
-        self.assertEqual(u2["sector"], "Finance")
+        self.assertEqual(u2["sector"], "Banking")  # first row; the account has Banking and Insurances
+        self.assertEqual(u2["sectors"], ["Banking", "Insurances"])
         self.assertEqual(u2["country"], "Belgium")
 
     def test_sector_scoped_data_storage(self):
@@ -122,7 +155,7 @@ class UniCompassTestCase(unittest.TestCase):
             self.assertIn("ACV", html)
             self.assertIn("ABVV", html)
             self.assertIn("Banking", html)
-            self.assertIn("Insurance", html)
+            self.assertIn("Insurances", html)
             self.assertIn("Commerce", html)
 
     def test_exports_scoped_and_admin(self):
@@ -141,7 +174,7 @@ class UniCompassTestCase(unittest.TestCase):
 
         with self.client:
             # Regular user export view
-            self.client.post("/login", data={"user": "BE-ACV-Finance", "pincode": "1234"}, follow_redirects=True)
+            self.client.post("/login", data={"user": "BE-ACV", "pincode": "1234"}, follow_redirects=True)
             res = self.client.get("/export")
             self.assertEqual(res.status_code, 200)
             html = res.get_data(as_text=True)
@@ -160,20 +193,20 @@ class UniCompassTestCase(unittest.TestCase):
             self.assertIn("Viewing: <strong>ACV</strong>", html_admin)
             self.assertIn("ACV_Banking_annual_results.csv", html_admin)
             self.assertIn("Download all tables", html_admin)
-            self.assertIn("Generate PDF Report", html_admin)
+            self.assertIn("Generate PDF report", html_admin)
 
     def test_set_sector_switching(self):
         with self.client:
             self.client.post("/login", data={"user": "admin", "pincode": "1984"}, follow_redirects=True)
-            res = self.client.get("/set-sector?sector=Insurance", follow_redirects=True)
+            res = self.client.get("/set-sector?sector=Insurances", follow_redirects=True)
             self.assertEqual(res.status_code, 200)
             with self.client.session_transaction() as sess:
-                self.assertEqual(sess.get("sector"), "Insurance")
+                self.assertEqual(sess.get("sector"), "Insurances")
 
     def test_pages_render_without_template_errors(self):
         with self.client:
             # Login as regular user
-            self.client.post("/login", data={"user": "BE-ACV-Finance", "pincode": "1234"}, follow_redirects=True)
+            self.client.post("/login", data={"user": "BE-ACV", "pincode": "1234"}, follow_redirects=True)
             for path in ("/home", "/annual-results", "/major-agreements", "/major-companies", "/export"):
                 res = self.client.get(path)
                 self.assertEqual(res.status_code, 200, f"Failed rendering {path} for regular user")
@@ -230,7 +263,7 @@ class UniCompassTestCase(unittest.TestCase):
 
     def test_security_users_csv_cannot_be_downloaded(self):
         with self.client:
-            self.client.post("/login", data={"user": "BE-ACV-Finance", "pincode": "1234"}, follow_redirects=True)
+            self.client.post("/login", data={"user": "BE-ACV", "pincode": "1234"}, follow_redirects=True)
             res1 = self.client.get("/export/download/users.csv")
             self.assertIn(res1.status_code, [403, 404])
             res2 = self.client.get("/export/download/../users.csv")
@@ -247,7 +280,7 @@ class UniCompassTestCase(unittest.TestCase):
         }], sector="Banking")
         with self.client:
             # 1. Non-admin user is denied all 4 download routes
-            self.client.post("/login", data={"user": "BE-ACV-Finance", "pincode": "1234"}, follow_redirects=True)
+            self.client.post("/login", data={"user": "BE-ACV", "pincode": "1234"}, follow_redirects=True)
             for path in ("/admin/download-db", "/admin/download-csv", "/admin/download-xlsx", "/admin/download-zip"):
                 res_user = self.client.get(path)
                 self.assertEqual(res_user.status_code, 302)
@@ -398,12 +431,12 @@ class UniCompassTestCase(unittest.TestCase):
 
         # 2. Regular user endpoint access
         with self.client:
-            self.client.post("/login", data={"user": "BE-ACV-Finance", "pincode": "1234"}, follow_redirects=True)
+            self.client.post("/login", data={"user": "BE-ACV", "pincode": "1234"}, follow_redirects=True)
             
             # Export page loads and lists files (PDF is excluded from table, accessed via button)
             res_export = self.client.get("/export")
             self.assertEqual(res_export.status_code, 200)
-            self.assertIn("Generate PDF Report", res_export.get_data(as_text=True))
+            self.assertIn("Generate PDF report", res_export.get_data(as_text=True))
             self.assertIn("ACV_Banking_annual_results.csv", res_export.get_data(as_text=True))
             self.assertNotIn("ACV_Banking_report.pdf", res_export.get_data(as_text=True))
 
@@ -448,7 +481,7 @@ class UniCompassTestCase(unittest.TestCase):
 
     def test_autosave_ajax_and_title_content_separation(self):
         with self.client:
-            self.client.post("/login", data={"user": "BE-ACV-Finance", "pincode": "1234"}, follow_redirects=True)
+            self.client.post("/login", data={"user": "BE-ACV", "pincode": "1234"}, follow_redirects=True)
 
             # 1. AJAX auto-save on Annual results with distinct title and content
             res_ann = self.client.post(
@@ -502,7 +535,7 @@ class UniCompassTestCase(unittest.TestCase):
             self.assertEqual(res_comp.json.get("status"), "ok")
 
     def test_five_strikes_lockout_and_9999_pincode_blocked(self):
-        test_user = "test-al-finance-1"
+        test_user = "test-al-banking-1"
         orig_pin = "1234"
         try:
             # Ensure starting state
@@ -549,7 +582,7 @@ class UniCompassTestCase(unittest.TestCase):
 
     def test_survey_workflow_and_persistence(self):
         """Test survey saving, retrieving, and updating inputs without duplicating rows."""
-        user = "BE-ACV-Finance"
+        user = "BE-ACV"
         survey_id = "2026"
 
         # 1. Initial submission via direct model
@@ -612,7 +645,7 @@ class UniCompassTestCase(unittest.TestCase):
         """Test GET and POST on /survey including AJAX response with live summary."""
         with self.client:
             # Login as regular user
-            self.client.post("/login", data={"user": "BE-ACV-Finance", "pincode": "1234"}, follow_redirects=True)
+            self.client.post("/login", data={"user": "BE-ACV", "pincode": "1234"}, follow_redirects=True)
 
             # GET /survey
             res_get = self.client.get("/survey")
@@ -658,19 +691,19 @@ class UniCompassTestCase(unittest.TestCase):
         try:
             # User 1: Show all (hide_org=0, hide_sector=0, hide_country=0, hide_user=0)
             save_survey_response(
-                survey_id=survey_id, username=user1, organisation="Test BE Finance 1", country="Belgium", sector="Banking",
+                survey_id=survey_id, username=user1, organisation="Test BE Banking 1", country="Belgium", sector="Banking",
                 q1_rating=5, q4_text="All visible comment.", hide_org=0, hide_sector=0, hide_country=0, hide_user=0
             )
 
             # User 2: Hide organisation and user
             save_survey_response(
-                survey_id=survey_id, username=user2, organisation="Test BE Finance 2", country="Belgium", sector="Banking",
+                survey_id=survey_id, username=user2, organisation="Test BE Banking 2", country="Belgium", sector="Banking",
                 q1_rating=4, q4_text="Secret org comment.", hide_org=1, hide_sector=0, hide_country=0, hide_user=1
             )
 
             # User 3: Hide all (fully anonymous)
             save_survey_response(
-                survey_id=survey_id, username=user3, organisation="Test BE Finance 3", country="Belgium", sector="Banking",
+                survey_id=survey_id, username=user3, organisation="Test BE Banking 3", country="Belgium", sector="Banking",
                 q1_rating=3, q4_text="Fully private comment.", hide_org=1, hide_sector=1, hide_country=1, hide_user=1
             )
 
@@ -680,7 +713,7 @@ class UniCompassTestCase(unittest.TestCase):
             # Check User 1
             c1 = comments_by_text.get("All visible comment.")
             self.assertIsNotNone(c1)
-            self.assertEqual(c1["organisation"], "Test BE Finance 1")
+            self.assertEqual(c1["organisation"], "Test BE Banking 1")
             self.assertEqual(c1["sector"], "Banking")
             self.assertEqual(c1["country"], "Belgium")
             self.assertEqual(c1["user"], "test-be-finance-1")
@@ -715,14 +748,14 @@ class UniCompassTestCase(unittest.TestCase):
         try:
             # Ensure at least one response exists
             save_survey_response(
-                survey_id="2026", username=backup_user, organisation="Test BE Finance 1", country="Belgium", sector="Banking",
+                survey_id="2026", username=backup_user, organisation="Test BE Banking 1", country="Belgium", sector="Banking",
                 q1_rating=5, q2_rating=4, q3_rating=5, q4_text="Backup test comment."
             )
             export_all()
 
             with self.client:
                 # 1. Regular user on /export should NOT see survey_responses.csv in their files list
-                self.client.post("/login", data={"user": "BE-ACV-Finance", "pincode": "1234"}, follow_redirects=True)
+                self.client.post("/login", data={"user": "BE-ACV", "pincode": "1234"}, follow_redirects=True)
                 res_user = self.client.get("/export")
                 self.assertEqual(res_user.status_code, 200)
                 self.assertNotIn("survey_responses.csv", res_user.get_data(as_text=True))
@@ -766,7 +799,7 @@ class UniCompassTestCase(unittest.TestCase):
         try:
             app_module.ENABLE_SURVEY = False
             with self.client:
-                self.client.post("/login", data={"user": "BE-ACV-Finance", "pincode": "1234"}, follow_redirects=True)
+                self.client.post("/login", data={"user": "BE-ACV", "pincode": "1234"}, follow_redirects=True)
 
                 # Navigation should not show 'Ad hoc survey'
                 home_res = self.client.get("/home")
@@ -787,47 +820,47 @@ class UniCompassTestCase(unittest.TestCase):
             # 1. By default (toggle off), save buttons and flash banners are suppressed across all pages
             app_module.ENABLE_SAVE_BUTTON = False
             with self.client:
-                self.client.post("/login", data={"user": "BE-ACV-Finance", "pincode": "1234"}, follow_redirects=True)
+                self.client.post("/login", data={"user": "BE-ACV", "pincode": "1234"}, follow_redirects=True)
 
                 # Survey page
                 res = self.client.get("/survey")
-                self.assertNotIn("save-survey-btn", res.get_data(as_text=True))
+                self.assertNotIn('class="row-btn row-btn-save"', res.get_data(as_text=True))
                 post_res = self.client.post("/survey?id=2026", data={"q1_rating": "4"}, follow_redirects=True)
                 self.assertNotIn("Your survey response has been saved.", post_res.get_data(as_text=True))
 
                 # Annual results page
                 res_ann = self.client.get("/annual-results")
-                self.assertNotIn('<button type="submit" class="btn-save">Save</button>', res_ann.get_data(as_text=True))
+                self.assertNotIn('<button type="submit" class="row-btn row-btn-save">Save</button>', res_ann.get_data(as_text=True))
                 post_ann = self.client.post("/annual-results", data={}, follow_redirects=True)
                 self.assertNotIn("Annual results saved for", post_ann.get_data(as_text=True))
 
                 # Major agreements page
                 res_ag = self.client.get("/major-agreements")
-                self.assertNotIn('<button type="submit" class="btn-save">Save</button>', res_ag.get_data(as_text=True))
+                self.assertNotIn('<button type="submit" class="row-btn row-btn-save">Save</button>', res_ag.get_data(as_text=True))
                 post_ag = self.client.post("/major-agreements", data={"year": "2026"}, follow_redirects=True)
                 self.assertNotIn("Major agreements saved for", post_ag.get_data(as_text=True))
 
                 # Major companies page
                 res_co = self.client.get("/major-companies")
-                self.assertNotIn('<button type="submit" class="btn-save">Save</button>', res_co.get_data(as_text=True))
+                self.assertNotIn('<button type="submit" class="row-btn row-btn-save">Save</button>', res_co.get_data(as_text=True))
                 post_co = self.client.post("/major-companies", data={"year": "2026"}, follow_redirects=True)
                 self.assertNotIn("Major companies saved for", post_co.get_data(as_text=True))
 
             # 2. When toggle is on, save buttons are shown without banners or explanation text
             app_module.ENABLE_SAVE_BUTTON = True
             with self.client:
-                self.client.post("/login", data={"user": "BE-ACV-Finance", "pincode": "1234"}, follow_redirects=True)
+                self.client.post("/login", data={"user": "BE-ACV", "pincode": "1234"}, follow_redirects=True)
 
                 # Survey page: save button present, no reassurance explanation, no flash banner on save
                 res = self.client.get("/survey")
-                self.assertIn("save-survey-btn", res.get_data(as_text=True))
+                self.assertIn('class="row-btn row-btn-save"', res.get_data(as_text=True))
                 self.assertNotIn("Inputs are saved to your account", res.get_data(as_text=True))
                 post_res = self.client.post("/survey?id=2026", data={"q1_rating": "5"}, follow_redirects=True)
                 self.assertNotIn("Your survey response has been saved.", post_res.get_data(as_text=True))
 
                 # Annual results page: save button present, no flash banner on save
                 res_ann = self.client.get("/annual-results")
-                self.assertIn('<button type="submit" class="btn-save">Save</button>', res_ann.get_data(as_text=True))
+                self.assertIn('<button type="submit" class="row-btn row-btn-save">Save</button>', res_ann.get_data(as_text=True))
                 post_ann = self.client.post("/annual-results", data={}, follow_redirects=True)
                 self.assertNotIn("Annual results saved for", post_ann.get_data(as_text=True))
         finally:
@@ -850,7 +883,7 @@ class UniCompassTestCase(unittest.TestCase):
         try:
             app_module.ENABLE_SURVEY = True
             with self.client:
-                self.client.post("/login", data={"user": "BE-ACV-Finance", "pincode": "1234"}, follow_redirects=True)
+                self.client.post("/login", data={"user": "BE-ACV", "pincode": "1234"}, follow_redirects=True)
                 home_res = self.client.get("/home")
                 self.assertEqual(home_res.status_code, 200)
                 html = home_res.get_data(as_text=True)
@@ -862,7 +895,7 @@ class UniCompassTestCase(unittest.TestCase):
             # 3. When ENABLE_SURVEY=False: logos remain, but survey link and sentence are hidden
             app_module.ENABLE_SURVEY = False
             with self.client:
-                self.client.post("/login", data={"user": "BE-ACV-Finance", "pincode": "1234"}, follow_redirects=True)
+                self.client.post("/login", data={"user": "BE-ACV", "pincode": "1234"}, follow_redirects=True)
                 home_res2 = self.client.get("/home")
                 self.assertEqual(home_res2.status_code, 200)
                 html2 = home_res2.get_data(as_text=True)
@@ -875,7 +908,7 @@ class UniCompassTestCase(unittest.TestCase):
 
     def test_triple_test_users_auth_and_session(self):
         """Verify that test triplets for countries and sectors authenticate with pincode 1234.
-        Finance users (legacy users.csv value) get Banking and Insurance and open in Banking."""
+        The former Finance test accounts are now banking and insurances accounts."""
         from auth import authenticate, load_countries
 
         # 1. Verify countries.csv loading
@@ -888,19 +921,18 @@ class UniCompassTestCase(unittest.TestCase):
         self.assertEqual(country_dict["be"], "Belgium")
 
         # 2. Check representative triplets requested by user:
-        # test_at_finance_1/2/3, test_be_finance_1, test_be_commerce_1, test_at_ict_1, test_uk_finance_1
         sample_users = [
-            ("test-at-finance-1", "Austria", "Finance", "Banking"),
-            ("test-at-finance-2", "Austria", "Finance", "Banking"),
-            ("test-at-finance-3", "Austria", "Finance", "Banking"),
+            ("test-at-banking-1", "Austria", "Banking", "Banking"),
+            ("test-at-insurances-2", "Austria", "Insurances", "Insurances"),
+            ("test-at-banking-3", "Austria", "Banking", "Banking"),
             ("test-at-commerce-1", "Austria", "Commerce", "Commerce"),
             ("test-at-ict-1", "Austria", "ICT", "ICT"),
-            ("test-be-finance-1", "Belgium", "Finance", "Banking"),
+            ("test-be-banking-1", "Belgium", "Banking", "Banking"),
             ("test-be-commerce-1", "Belgium", "Commerce", "Commerce"),
             ("test-be-ict-1", "Belgium", "ICT", "ICT"),
-            ("test-de-finance-1", "Germany", "Finance", "Banking"),
+            ("test-de-insurances-1", "Germany", "Insurances", "Insurances"),
             ("test-fr-commerce-1", "France", "Commerce", "Commerce"),
-            ("test-uk-finance-1", "United Kingdom", "Finance", "Banking"),
+            ("test-uk-banking-1", "United Kingdom", "Banking", "Banking"),
         ]
 
         for uname, expected_country, expected_sector, expected_session_sector in sample_users:
@@ -975,7 +1007,7 @@ class UniCompassTestCase(unittest.TestCase):
                     # Confirm seeded users include test_at_finance_1
                     with open(resolved_users_csv, "r", encoding="utf-8") as f:
                         content = f.read()
-                        self.assertIn("test-at-finance-1", content)
+                        self.assertIn("test-at-banking-1", content)
                         self.assertIn("test-be-commerce-1", content)
 
                     # Confirm seeded countries include Austria and Belgium
@@ -1011,15 +1043,15 @@ class UniCompassTestCase(unittest.TestCase):
 
 
     def test_sectors_and_countries_filtering_and_database_integrity(self):
-        """Verify sectors are restricted to Commerce, Banking, Insurance, ICT, countries match countries.csv, and DB has no unlinked data."""
+        """Verify sectors are restricted to Commerce, Banking, Insurances, ICT, countries match countries.csv, and DB has no unlinked data."""
         from auth import get_all_sectors, load_users, load_countries, authenticate, get_all_org_sector_combinations, parse_sectors
         from config import ALLOWED_SECTORS
         import sqlite3
         from config import DATABASE
 
         # 1. Allowed sectors
-        self.assertEqual(get_all_sectors(), ["Commerce", "Banking", "Insurance", "ICT"])
-        self.assertEqual(ALLOWED_SECTORS, ["Commerce", "Banking", "Insurance", "ICT"])
+        self.assertEqual(get_all_sectors(), ["Commerce", "Banking", "Insurances", "ICT"])
+        self.assertEqual(ALLOWED_SECTORS, ["Commerce", "Banking", "Insurances", "ICT"])
 
         # 2. Users validation
         countries = {c["country"] for c in load_countries()} | {"Europe"}
@@ -1037,16 +1069,16 @@ class UniCompassTestCase(unittest.TestCase):
         # 3. Authenticate sector assignment
         admin_auth = authenticate("admin", "1984")
         self.assertIsNotNone(admin_auth)
-        self.assertEqual(admin_auth["sectors"], ["Commerce", "Banking", "Insurance", "ICT"])
+        self.assertEqual(admin_auth["sectors"], ["UNI", "Commerce", "Banking", "Insurances", "ICT"])
 
-        user_auth = authenticate("BE-ACV-Finance", "1234")
+        user_auth = authenticate("BE-ACV", "1234")
         self.assertIsNotNone(user_auth)
-        self.assertEqual(user_auth["sectors"], ["Banking", "Insurance"])
+        self.assertEqual(user_auth["sectors"], ["Banking", "Insurances"])
 
         # 4. Combinations
         combos = get_all_org_sector_combinations()
         for c in combos:
-            self.assertIn(c["sector"], ALLOWED_SECTORS)
+            self.assertIn(c["sector"], ALLOWED_SECTORS + ["UNI"])  # UNI: testers' fictional sector
             self.assertIn(c["organisation"], valid_orgs)
 
         # 5. Database data links (read-only: never modify the live database from a test)
@@ -1083,7 +1115,7 @@ class UniCompassTestCase(unittest.TestCase):
 
         # Render survey page
         with self.client:
-            self.client.post("/login", data={"user": "BE-ACV-Finance", "pincode": "1234"}, follow_redirects=True)
+            self.client.post("/login", data={"user": "BE-ACV", "pincode": "1234"}, follow_redirects=True)
             res = self.client.get("/survey")
             self.assertEqual(res.status_code, 200)
             html = res.get_data(as_text=True)
@@ -1093,9 +1125,9 @@ class UniCompassTestCase(unittest.TestCase):
 
     def test_dual_top_bars_and_cascading_context(self):
         """Verify two top bars layout, user vs admin dropdowns, and cascading context resolution."""
-        # 1. Standard user with single context (BE-ACV-Finance: Belgium, Finance, ACV)
+        # 1. Affiliate with two sectors (BE-ACV: Belgium, ACV, Banking and Insurances)
         with self.client:
-            self.client.post("/login", data={"user": "BE-ACV-Finance", "pincode": "1234"}, follow_redirects=True)
+            self.client.post("/login", data={"user": "BE-ACV", "pincode": "1234"}, follow_redirects=True)
             res = self.client.get("/home")
             self.assertEqual(res.status_code, 200)
             html = res.get_data(as_text=True)
@@ -1108,15 +1140,18 @@ class UniCompassTestCase(unittest.TestCase):
 
             # Standard user has single country, sector, organisation -> rendered as pills, not dropdowns
             self.assertIn('class="topbar-pill"', html)
-            self.assertIn('BE-ACV-Finance', html)
+            self.assertIn('BE-ACV', html)
             self.assertIn('ACV', html)
             self.assertIn('Belgium', html)
-            # Finance in users.csv gives two sectors, so the sector is a dropdown with both
+            # BE-ACV has two rows (Banking, Insurances), so the sector is a dropdown with both
             self.assertIn('id="sectorMenu"', html)
             self.assertIn('Banking', html)
-            self.assertIn('Insurance', html)
-            # The user button should NOT be a dropdown
-            self.assertNotIn('id="userMenu"', html)
+            self.assertIn('Insurances', html)
+            # Account button: type "Affiliate"; menu with the handle and logout, no act-as list
+            self.assertIn('>Affiliate</span>', html)
+            self.assertIn('id="accountMenu"', html)
+            self.assertNotIn('class="account-list"', html)
+            self.assertNotIn('class="topbar-auth-link"', html)
 
         # 2. Admin user (all countries, sectors, organisations)
         with self.client:
@@ -1125,10 +1160,9 @@ class UniCompassTestCase(unittest.TestCase):
             self.assertEqual(res_admin.status_code, 200)
             html_admin = res_admin.get_data(as_text=True)
 
-            # User button shows admin (admin) as a pill, not a dropdown
-            self.assertIn('topbar-pill', html_admin)
-            self.assertIn('admin (admin)', html_admin)
-            self.assertNotIn('id="userMenu"', html_admin)
+            # Account button: type "Admin", with the act-as list in its menu
+            self.assertIn('>Admin</span>', html_admin)
+            self.assertIn('class="account-list"', html_admin)
 
             # Developper login check
             self.client.get("/logout", follow_redirects=True)
@@ -1136,7 +1170,7 @@ class UniCompassTestCase(unittest.TestCase):
             res_dev = self.client.get("/home")
             self.assertEqual(res_dev.status_code, 200)
             html_dev = res_dev.get_data(as_text=True)
-            self.assertIn('developper (admin)', html_dev)
+            self.assertIn('developper <span class="account-type">admin</span>', html_dev)
 
             # Re-login as admin for next assertions
             self.client.get("/logout", follow_redirects=True)
@@ -1153,7 +1187,7 @@ class UniCompassTestCase(unittest.TestCase):
             self.assertEqual(res_be.status_code, 200)
             with self.client.session_transaction() as sess:
                 self.assertEqual(sess.get("country"), "Belgium")
-                self.assertIn(sess.get("org") or sess.get("view_org"), ["ACV", "ABVV", "Test BE Finance 1", "Test BE Commerce 1", "Test BE ICT 1"])
+                self.assertIn(sess.get("org") or sess.get("view_org"), ["ACV", "ABVV", "Test BE Banking 1", "Test BE Commerce 1", "Test BE ICT 1", "Test BE Insurances 1"])
 
             # Verify in page HTML that organisation is now a dropdown and only Belgian Commerce organisations appear
             html_be = res_be.get_data(as_text=True)
@@ -1167,9 +1201,9 @@ class UniCompassTestCase(unittest.TestCase):
             res_be_fin = self.client.get("/set-context?sector=Banking", follow_redirects=True)
             self.assertEqual(res_be_fin.status_code, 200)
             html_be_fin = res_be_fin.get_data(as_text=True)
-            # ACV is a Belgian finance union (Banking and Insurance), so it must now appear in the org dropdown
+            # ACV covers Banking and Insurances in Belgium, so it must now appear in the org dropdown
             self.assertIn("ACV", html_be_fin)
-            self.assertNotIn(">Test FR Finance 1<", html_be_fin)
+            self.assertNotIn(">Test FR Banking 1<", html_be_fin)
 
     def test_admin_survey_post_as_affiliate_and_unaffiliated(self):
         with self.client:
@@ -1187,73 +1221,40 @@ class UniCompassTestCase(unittest.TestCase):
             # Organisation menu has None for unaffiliated
             self.assertIn(">None<", html_ctx)
 
-            # 2. View as affiliate ACV
-            res_acv = self.client.get("/set-context?org=ACV", follow_redirects=True)
-            self.assertEqual(res_acv.status_code, 200)
-            html_acv = res_acv.get_data(as_text=True)
-            # User dropdown appears because admin is viewing affiliate org
-            self.assertIn('id="userDropdown"', html_acv)
-            self.assertIn('id="userMenu"', html_acv)
-            self.assertIn("BE-ACV-Finance", html_acv)
-            self.assertIn("admin (admin)", html_acv)
-
-            # 3. Visit survey page as admin viewing ACV
-            res_survey = self.client.get("/survey")
-            self.assertEqual(res_survey.status_code, 200)
-            html_survey = res_survey.get_data(as_text=True)
-            self.assertIn("Viewing: <strong>ACV</strong> (Posting as: <strong>BE-ACV-Finance</strong>)", html_survey)
-
-            # 4. Save survey response as affiliate
+            # 2. Act as the affiliate BE-ACV and answer the survey as that account
+            self.client.get("/act-as?user=BE-ACV&next=/survey", follow_redirects=True)
             post_survey = self.client.post("/survey?id=2026", data={
-                "q1_rating": "5",
-                "q2_rating": "4",
-                "q3_rating": "5",
+                "q1_rating": "5", "q2_rating": "4", "q3_rating": "5",
                 "q4_text": "Saved by admin for ACV",
-                "show_org": "1",
-                "show_sector": "1",
-                "show_country": "1",
-                "show_user": "1",
+                "show_org": "1", "show_sector": "1", "show_country": "1", "show_user": "1",
             }, follow_redirects=True)
             self.assertEqual(post_survey.status_code, 200)
-
-            # Verify response was stored under BE-ACV-Finance
-            resp = get_user_survey_response("2026", "BE-ACV-Finance")
+            resp = get_user_survey_response("2026", "BE-ACV")
             self.assertIsNotNone(resp)
             self.assertEqual(resp["organisation"], "ACV")
             self.assertEqual(resp["q4_text"], "Saved by admin for ACV")
 
-            # 5. Switch to post as admin: identification goes back to admin defaults in users.csv!
-            res_act_admin = self.client.get("/set-context?user=admin", follow_redirects=True)
-            self.assertEqual(res_act_admin.status_code, 200)
+            # 3. Back to the admin account: the admin answers as itself (own organisation, Europe, UNI)
+            self.client.get("/act-as?user=admin", follow_redirects=True)
             with self.client.session_transaction() as sess:
+                self.assertTrue(sess.get("is_admin"))
+                self.assertEqual(sess.get("user"), "admin")
                 self.assertEqual(sess.get("organisation"), "HIVA KU Leuven")
-                self.assertEqual(sess.get("view_org"), "HIVA KU Leuven")
                 self.assertEqual(sess.get("country"), "Europe")
                 self.assertEqual(sess.get("sector"), "UNI")
-
-            res_survey_as_admin = self.client.get("/survey")
-            self.assertNotIn("Posting as:", res_survey_as_admin.get_data(as_text=True))
-
+            self.client.get("/set-context?org=ACV", follow_redirects=True)  # viewing another org does not matter
             post_admin = self.client.post("/survey?id=2026", data={
-                "q1_rating": "3",
-                "q2_rating": "3",
-                "q3_rating": "3",
+                "q1_rating": "3", "q2_rating": "3", "q3_rating": "3",
                 "q4_text": "Admin survey note",
-                "show_org": "1",
-                "show_sector": "1",
-                "show_country": "1",
-                "show_user": "1",
+                "show_org": "1", "show_sector": "1", "show_country": "1", "show_user": "1",
             }, follow_redirects=True)
             self.assertEqual(post_admin.status_code, 200)
-
             resp_admin = get_user_survey_response("2026", "admin")
-            self.assertIsNotNone(resp_admin)
             self.assertEqual(resp_admin["q4_text"], "Admin survey note")
             self.assertEqual(resp_admin["organisation"], "HIVA KU Leuven")
             self.assertEqual(resp_admin["country"], "Europe")
             self.assertEqual(resp_admin["sector"], "UNI")
-            # Verify BE-ACV-Finance response is still intact
-            resp_aff = get_user_survey_response("2026", "BE-ACV-Finance")
+            resp_aff = get_user_survey_response("2026", "BE-ACV")
             self.assertEqual(resp_aff["q4_text"], "Saved by admin for ACV")
 
             # 6. Unaffiliated admin (Organisation: None, Country: None, Sector: None)
@@ -1278,7 +1279,7 @@ class UniCompassTestCase(unittest.TestCase):
 
             # 7. When affiliate logs in, they see the response saved for them
             self.client.get("/logout", follow_redirects=True)
-            self.client.post("/login", data={"user": "BE-ACV-Finance", "pincode": "1234"}, follow_redirects=True)
+            self.client.post("/login", data={"user": "BE-ACV", "pincode": "1234"}, follow_redirects=True)
             res_aff_survey = self.client.get("/survey")
             html_aff_survey = res_aff_survey.get_data(as_text=True)
             self.assertIn("Saved by admin for ACV", html_aff_survey)
@@ -1288,7 +1289,7 @@ class UniCompassTestCase(unittest.TestCase):
     # ------------------------------------------------------------------
 
     def test_legacy_migration_renames_and_moves(self):
-        """Legacy variable names, Finance rows and duration labels are converted, idempotently."""
+        """Old variable names, Finance data, the Insurance sector name and duration labels are converted, idempotently."""
         import sqlite3
         from migrations import migrate
         conn = sqlite3.connect(":memory:")
@@ -1299,74 +1300,79 @@ class UniCompassTestCase(unittest.TestCase):
             CREATE TABLE agreements (id INTEGER PRIMARY KEY, organisation TEXT, sector TEXT, year INTEGER, duration TEXT);
             CREATE TABLE companies (id INTEGER PRIMARY KEY, organisation TEXT, sector TEXT, year INTEGER);
             INSERT INTO annual_results (organisation, sector, variable, year, value) VALUES
-                ('O', 'Finance', 'avg_monthly_wage', 2026, '3500'),
-                ('O', 'Finance', 'avg_pay_increase', 2026, '2'),
-                ('O', 'Commerce', 'lump_sum', 2026, '0');
+                ('Test FR Finance 1', 'Insurance', 'avg_monthly_wage', 2026, '3500'),
+                ('Test AT Finance 2', 'Finance', 'avg_pay_increase', 2026, '2'),
+                ('O', 'Finance', 'lump_sum', 2026, '0'),
+                ('O', 'Insurance', 'lump_sum', 2026, '5');
             INSERT INTO agreements (organisation, sector, year, duration) VALUES
-                ('O', 'Finance', 2025, '1 year'), ('O', 'Commerce', 2026, '2 years'), ('O', 'Commerce', 2026, '+5 years');
-            INSERT INTO companies (organisation, sector, year) VALUES ('O', 'Finance', 2026);
+                ('O', 'Commerce', 2025, '1 year'), ('O', 'Commerce', 2026, '2 years'), ('O', 'Commerce', 2026, '+5 years');
+            INSERT INTO companies (organisation, sector, year) VALUES ('Test FR Finance 1', 'Finance', 2026);
         """)
         changes = migrate(conn)
         self.assertEqual(changes["annual_variables_renamed"], 2)
-        rows = {(r[0], r[1]): r[2] for r in conn.execute("SELECT sector, variable, value FROM annual_results")}
-        self.assertEqual(rows[("Insurance", "median_monthly_wage")], "3500")
-        self.assertEqual(rows[("Insurance", "median_pay_increase")], "2")
-        self.assertEqual(rows[("Commerce", "lump_sum")], "0")
-        self.assertEqual(sorted(r[0] for r in conn.execute("SELECT duration FROM agreements")), ["+5 years", "1", "2"])
-        self.assertEqual(conn.execute("SELECT COUNT(*) FROM companies WHERE sector = 'Insurance'").fetchone()[0], 1)
+        rows = {(r[0], r[1], r[2]): r[3] for r in conn.execute("SELECT organisation, sector, variable, value FROM annual_results")}
+        self.assertEqual(rows, {
+            ("Test FR Insurances 1", "Insurances", "median_monthly_wage"): 3500,  # France: insurances
+            ("Test AT Banking 2", "Banking", "median_pay_increase"): 2,          # other countries: banking
+            ("O", "Banking", "lump_sum"): 0,
+            ("O", "Insurances", "lump_sum"): 5,
+        })
+        self.assertEqual(conn.execute("SELECT organisation, sector FROM companies").fetchall(),
+                         [("Test FR Insurances 1", "Insurances")])
+        self.assertEqual(sorted(str(r[0]) for r in conn.execute("SELECT duration FROM agreements")), ["1", "2", "None"])
         # A second run changes nothing
         again = migrate(conn)
         self.assertEqual(sum(again.values()), 0)
         conn.close()
 
-    def test_parse_sectors_aliases(self):
+    def test_parse_sectors_single_value_no_aliases(self):
         from auth import parse_sectors
-        self.assertEqual(parse_sectors("Finance"), ["Banking", "Insurance"])
-        self.assertEqual(parse_sectors("insurance, Commerce"), ["Commerce", "Insurance"])
+        self.assertEqual(parse_sectors("insurances"), ["Insurances"])
+        self.assertEqual(parse_sectors("Finance"), [])
+        self.assertEqual(parse_sectors("Commerce,Insurances"), [])
         self.assertEqual(parse_sectors("UNI"), [])
-        self.assertEqual(parse_sectors("Unknown"), [])
 
     def test_cleared_annual_cell_is_missing_and_zero_is_kept(self):
         """Zero means a zero amount; clearing a cell stores a missing value."""
         with self.client:
-            self.client.post("/login", data={"user": "BE-ACV-Finance", "pincode": "1234"}, follow_redirects=True)
+            self.client.post("/login", data={"user": "BE-ACV", "pincode": "1234"}, follow_redirects=True)
             self.client.post("/annual-results", data={
                 "value_lump_sum_2025": "0",
                 "value_median_monthly_wage_2025": "3100",
             }, headers={"X-Requested-With": "XMLHttpRequest"})
             saved = get_annual_results("ACV", [2025], sector="Banking")
-            self.assertEqual(saved[("lump_sum", 2025)]["value"], "0")
-            self.assertEqual(saved[("median_monthly_wage", 2025)]["value"], "3100")
+            self.assertEqual(saved[("lump_sum", 2025)]["value"], 0)
+            self.assertEqual(saved[("median_monthly_wage", 2025)]["value"], 3100)
 
             # Clear the wage; the lump sum is not in this request and must stay untouched
             self.client.post("/annual-results", data={"value_median_monthly_wage_2025": ""},
                              headers={"X-Requested-With": "XMLHttpRequest"})
             saved = get_annual_results("ACV", [2025], sector="Banking")
             self.assertNotIn(("median_monthly_wage", 2025), saved)
-            self.assertEqual(saved[("lump_sum", 2025)]["value"], "0")
+            self.assertEqual(saved[("lump_sum", 2025)]["value"], 0)
 
     def test_agreement_duration_in_years(self):
         from app import parse_duration
         from models import format_duration
-        self.assertEqual(parse_duration("2"), "2")
-        self.assertEqual(parse_duration("1,5"), "1.5")
-        self.assertEqual(parse_duration("3-5 years"), "3-5 years")
-        self.assertEqual(parse_duration(""), "")
+        self.assertEqual(parse_duration("2"), 2)
+        self.assertEqual(parse_duration("1,5"), 1.5)
+        self.assertIsNone(parse_duration("3-5 years"))
+        self.assertIsNone(parse_duration(""))
         self.assertEqual(format_duration("1"), "1 year")
         self.assertEqual(format_duration("4"), "4 years")
         self.assertEqual(format_duration("1.5"), "1.5 years")
-        self.assertEqual(format_duration("+5 years"), "+5 years")
+        self.assertEqual(format_duration("+5 years"), "")
         with self.client:
-            self.client.post("/login", data={"user": "BE-ACV-Finance", "pincode": "1234"}, follow_redirects=True)
+            self.client.post("/login", data={"user": "BE-ACV", "pincode": "1234"}, follow_redirects=True)
             self.client.post("/major-agreements", data={
                 "year": "2024", "company_name_0": "Duration test", "duration_0": "4",
             }, headers={"X-Requested-With": "XMLHttpRequest"})
             rows = get_agreements("ACV", 2024, sector="Banking")
-            self.assertEqual([r["duration"] for r in rows if r["company_name"] == "Duration test"], ["4"])
+            self.assertEqual([r["duration"] for r in rows if r["company_name"] == "Duration test"], [4])
 
     def test_year_timeline_and_combination_option(self):
         with self.client:
-            self.client.post("/login", data={"user": "BE-ACV-Finance", "pincode": "1234"}, follow_redirects=True)
+            self.client.post("/login", data={"user": "BE-ACV", "pincode": "1234"}, follow_redirects=True)
             save_companies("ACV", 2025, [{"company_name": "Timeline Co", "agreement": "Combination"}], sector="Banking")
             html = self.client.get("/major-companies?year=2026").get_data(as_text=True)
             self.assertIn('value="Combination"', html)
@@ -1387,7 +1393,7 @@ class UniCompassTestCase(unittest.TestCase):
                 with open(doc_path, "w", encoding="utf-8") as f:
                     f.write("prompt")
             with self.client:
-                self.client.post("/login", data={"user": "BE-ACV-Finance", "pincode": "1234"}, follow_redirects=True)
+                self.client.post("/login", data={"user": "BE-ACV", "pincode": "1234"}, follow_redirects=True)
                 html = self.client.get("/home").get_data(as_text=True)
                 self.assertIn('id="assistanceBackdrop"', html)
                 self.assertIn('class="topbar-help-btn"', html)
@@ -1414,12 +1420,324 @@ class UniCompassTestCase(unittest.TestCase):
         from models import generate_pdf_report, ANNUAL_VARIABLES_EXPORT
         self.assertIn(("median_monthly_wage", "Median full-time monthly wage"), ANNUAL_VARIABLES_EXPORT)
         with self.client:
-            self.client.post("/login", data={"user": "BE-ACV-Finance", "pincode": "1234"}, follow_redirects=True)
+            self.client.post("/login", data={"user": "BE-ACV", "pincode": "1234"}, follow_redirects=True)
             html = self.client.get("/annual-results").get_data(as_text=True)
             self.assertIn("Median full-time monthly wage", html)
             self.assertIn('name="value_median_pay_increase_2026"', html)
             self.assertNotIn("avg_monthly_wage", html)
         self.assertTrue(generate_pdf_report(organisation="ACV", sector="Banking").startswith(b"%PDF-"))
+
+    def test_years_start_in_2024_and_example_tab_removed(self):
+        from config import YEARS
+        self.assertEqual(YEARS, [2024, 2025, 2026, 2027])
+        with self.client:
+            self.client.post("/login", data={"user": "BE-ACV", "pincode": "1234"}, follow_redirects=True)
+            html = self.client.get("/annual-results").get_data(as_text=True)
+            self.assertIn('name="value_median_pay_increase_2024"', html)
+            self.assertNotIn("_2023", html)
+            self.assertNotIn(">Example<", html)
+            self.assertEqual(self.client.get("/example").status_code, 404)
+
+    def test_notes_shared_across_pages_and_word_limits(self):
+        from models import get_notes, limit_words
+        self.assertEqual(limit_words("a b  c\nd e", 3), "a b  c")
+        self.assertEqual(limit_words("a b", 5), "a b")
+        with self.client:
+            self.client.post("/login", data={"user": "BE-ACV", "pincode": "1234"}, follow_redirects=True)
+            ajax = {"X-Requested-With": "XMLHttpRequest"}
+            # Notes posted with a data page are stored per organisation and sector and shown on every page
+            self.client.post("/major-companies", data={"year": "2026", "notes": "Shared note"}, headers=ajax)
+            self.assertEqual(get_notes("ACV", "Banking"), "Shared note")
+            self.assertNotIn('id="notesPanel"', self.client.get("/survey").get_data(as_text=True))
+            for path in ("/home", "/annual-results", "/major-agreements", "/major-companies"):
+                html = self.client.get(path).get_data(as_text=True)
+                self.assertIn('id="notesPanel"', html, path)
+                self.assertIn("Shared note</textarea>", html, path)
+                self.assertIn("Notes are visible to the administrators", html, path)
+                self.assertIn('class="row-btn notes-toggle"', html, path)
+            # The home page saves through /notes; 1000 words at most
+            self.client.post("/notes", data={"notes": " ".join(["w"] * 1200)}, headers=ajax)
+            self.assertEqual(len(get_notes("ACV", "Banking").split()), 1000)
+            # A post without the notes field leaves the notes alone; an empty field deletes them
+            self.client.post("/annual-results", data={"value_lump_sum_2025": "1"}, headers=ajax)
+            self.assertEqual(len(get_notes("ACV", "Banking").split()), 1000)
+            self.client.post("/notes", data={"notes": ""}, headers=ajax)
+            self.assertEqual(get_notes("ACV", "Banking"), "")
+            # Other free-text fields: 100 words
+            self.client.post("/major-agreements", data={
+                "year": "2026", "company_name_0": "Limit test",
+                "comment_title_0": "T", "comment_content_0": " ".join(["c"] * 150),
+            }, headers=ajax)
+            row = [r for r in get_agreements("ACV", 2026, sector="Banking") if r["company_name"] == "Limit test"][0]
+            self.assertEqual(len(row["comment"].split("\n", 1)[1].split()), 100)
+            self.client.post("/annual-results", data={"comment_lump_sum_2025": " ".join(["x"] * 150)}, headers=ajax)
+            saved = get_annual_results("ACV", [2025], sector="Banking")
+            self.assertEqual(len(saved[("lump_sum", 2025)]["comment"].split()), 100)
+
+    def test_survey_post_without_answers_creates_no_response(self):
+        with self.client:
+            self.client.post("/login", data={"user": "TK-ORG-ICT", "pincode": "1234"}, follow_redirects=True)
+            self.client.post("/survey?id=2026", data={"show_org": "1"}, headers={"X-Requested-With": "XMLHttpRequest"})
+            self.assertIsNone(get_user_survey_response("2026", "TK-ORG-ICT"))
+
+    def test_figures_are_stored_as_numbers_and_zero_is_kept(self):
+        import sqlite3
+        from config import DATABASE
+        with self.client:
+            self.client.post("/login", data={"user": "BE-ACV", "pincode": "1234"}, follow_redirects=True)
+            ajax = {"X-Requested-With": "XMLHttpRequest"}
+            self.client.post("/annual-results", data={
+                "value_median_monthly_wage_2024": "2.500", "value_lump_sum_2024": "0",
+                "value_median_pay_increase_2024": "3,25", "value_multi_employer_agreements_2024": "0",
+                "value_collective_bargaining_coverage_2024": "140", "value_inflation_rate_2024": "-0.5",
+            }, headers=ajax)
+            saved = get_annual_results("ACV", [2024], sector="Banking")
+            self.assertEqual(saved[("median_monthly_wage", 2024)]["value"], 2500)  # thousands separator
+            self.assertEqual(saved[("lump_sum", 2024)]["value"], 0)
+            self.assertEqual(saved[("median_pay_increase", 2024)]["value"], 3.25)
+            self.assertEqual(saved[("multi_employer_agreements", 2024)]["value"], 0)
+            self.assertEqual(saved[("inflation_rate", 2024)]["value"], -0.5)
+            self.assertNotIn(("collective_bargaining_coverage", 2024), saved)  # above 100%: not stored
+            self.client.post("/major-agreements", data={
+                "year": "2024", "company_name_0": "Numeric test", "workers_affected_0": "1.200",
+                "lump_sum_0": "1.500", "wage_increase_0": "0", "duration_0": "2",
+            }, headers=ajax)
+            self.client.post("/major-companies", data={
+                "year": "2024", "company_name_0": "Numeric co", "workers_0": "0", "number_of_unions_0": "0",
+            }, headers=ajax)
+            html = self.client.get("/annual-results").get_data(as_text=True)
+            self.assertIn('name="value_lump_sum_2024" value="0"', html)
+        conn = sqlite3.connect(DATABASE)
+        try:
+            types = dict(conn.execute(
+                "SELECT variable, typeof(value) FROM annual_results WHERE organisation='ACV' AND sector='Banking' AND year=2024"
+            ).fetchall())
+            self.assertEqual(types["median_monthly_wage"], "integer")
+            self.assertEqual(types["median_pay_increase"], "real")
+            self.assertEqual(types["lump_sum"], "integer")
+            ag = conn.execute("SELECT typeof(duration), workers_affected, lump_sum, wage_increase FROM agreements "
+                              "WHERE company_name='Numeric test'").fetchone()
+            self.assertEqual(ag, ("integer", 1200, 1500.0, 0.0))
+            co = conn.execute("SELECT workers, number_of_unions FROM companies WHERE company_name='Numeric co'").fetchone()
+            self.assertEqual(co, (0, 0))
+        finally:
+            conn.close()
+        from models import generate_pdf_report
+        from pypdf import PdfReader
+        import io
+        text = "\n".join(p.extract_text() for p in PdfReader(io.BytesIO(
+            generate_pdf_report(organisation="ACV", sector="Banking"))).pages)
+        self.assertIn("Numeric co", text)  # a company row with only zeros still counts
+
+    def test_migration_makes_text_columns_numeric(self):
+        import sqlite3
+        from migrations import migrate
+        db = sqlite3.connect(":memory:")
+        db.execute("""CREATE TABLE annual_results (id INTEGER PRIMARY KEY AUTOINCREMENT, organisation TEXT NOT NULL,
+            sector TEXT DEFAULT '', variable TEXT NOT NULL, year INTEGER NOT NULL, value TEXT DEFAULT '',
+            comment TEXT DEFAULT '', qual_value TEXT DEFAULT '', row_mode TEXT DEFAULT '',
+            UNIQUE(organisation, sector, variable, year))""")
+        db.execute("""CREATE TABLE agreements (id INTEGER PRIMARY KEY AUTOINCREMENT, organisation TEXT NOT NULL,
+            sector TEXT DEFAULT '', year INTEGER NOT NULL, row_idx INTEGER NOT NULL, duration TEXT DEFAULT '')""")
+        db.executemany("INSERT INTO annual_results (organisation, sector, variable, year, value, qual_value) VALUES (?,?,?,?,?,?)",
+                       [("O", "ICT", "lump_sum", 2025, "0", ""), ("O", "ICT", "inflation_rate", 2025, "2.5", ""),
+                        ("O", "ICT", "bargaining_climate", 2025, "", "neutral")])
+        db.executemany("INSERT INTO agreements (organisation, sector, year, row_idx, duration) VALUES (?,?,?,?,?)",
+                       [("O", "ICT", 2025, 0, "2 years"), ("O", "ICT", 2025, 1, "+5 years"), ("O", "ICT", 2025, 2, "")])
+        with db:
+            migrate(db)
+        self.assertEqual(db.execute("SELECT variable, value, typeof(value) FROM annual_results ORDER BY id").fetchall(),
+                         [("lump_sum", 0, "integer"), ("inflation_rate", 2.5, "real"), ("bargaining_climate", None, "null")])
+        self.assertEqual(db.execute("SELECT duration FROM agreements ORDER BY id").fetchall(), [(2,), (None,), (None,)])
+        # Idempotent; the unique key survives the rebuild
+        with db:
+            self.assertEqual(migrate(db)["rows_in_tables_made_numeric"], 0)
+        with self.assertRaises(sqlite3.IntegrityError):
+            db.execute("INSERT INTO annual_results (organisation, sector, variable, year) VALUES ('O','ICT','lump_sum',2025)")
+        db.close()
+
+    def test_test_users_only_see_the_fictional_sector_uni(self):
+        from auth import authenticate, get_user_scope
+        from auth import account_type
+        # The institutional testers in users.csv are testers (their PIN is not checked here)
+        for name in ("OECD-Test", "AIAS-Test", "ETUI-Wouter", "ETUI-Torsten"):
+            self.assertEqual(account_type(get_user(name)), "tester", name)
+            self.assertEqual({s for (_, s, _) in get_user_scope(name)}, {"UNI"}, name)
+        user = authenticate("TEST-Tester-1", "5151")
+        self.assertEqual(user["sectors"], ["UNI"])
+        self.assertFalse(user["is_admin"])
+        for name in ("admin", "UNI-Stan", "UNI-Andoni", "HIVA-Sem", "HIVA-Karolien"):
+            self.assertTrue(get_user(name)["is_admin"], name)
+        with self.client:
+            self.client.post("/login", data={"user": "TEST-Tester-1", "pincode": "5151"}, follow_redirects=True)
+            html = self.client.get("/home").get_data(as_text=True)
+            self.assertNotIn("set-context?sector=Commerce", html)
+            self.client.get("/set-context?sector=Commerce&next=/home")
+            self.client.post("/annual-results", data={"value_lump_sum_2025": "7"},
+                             headers={"X-Requested-With": "XMLHttpRequest"})
+            self.assertEqual(get_annual_results("UNI-Europe", [2025], sector="UNI")[("lump_sum", 2025)]["value"], 7)
+            self.assertEqual(get_annual_results("OECD", [2025], sector="UNI"), {})  # not under the label
+
+    def test_account_types_scopes_and_acting_as(self):
+        """Affiliates: own org, country and sectors. Testers: UNI and Europe. Admins: everything, and acting
+        as an account gives exactly that account's view."""
+        import re
+        from auth import user_sectors, account_type, get_user_scope
+
+        def controls(html):
+            return html.split('class="identity-controls">', 1)[1].split('class="identity-auth">', 1)[0]
+
+        def options(html, menu):
+            part = html.split(f'id="{menu}"', 1)
+            return re.findall(r'>([^<>]+)</a>', part[1].split("</div>\n          </div>", 1)[0]) if len(part) > 1 else None
+
+        # Long format: one row per organisation, country and sector
+        from auth import get_user
+        multi = get_user("MULTI-Union")
+        self.assertEqual(len(multi["rows"]), 3)
+        self.assertEqual(account_type(multi), "affiliate")
+        self.assertEqual(user_sectors(multi), ["Commerce", "Banking"])
+        self.assertEqual(get_user_scope(multi), [("Austria", "Commerce", "Union M AT"), ("Germany", "Commerce", "Union M DE"),
+                                                 ("Germany", "Banking", "Union M DE")])
+        tester = {"user": "T", "organisation": "OECD", "country": "France", "sector": "UNI", "is_admin": False}
+        self.assertEqual(get_user_scope(tester), [("Europe", "UNI", "UNI-Europe")])  # UNI data of UNI-Europe
+
+        ajax = {"X-Requested-With": "XMLHttpRequest"}
+        # 1. Affiliate: only Belgium, ACV, Banking and Insurances, whatever is requested
+        with app.test_client() as c:
+            c.post("/login", data={"user": "BE-ACV", "pincode": "1234"})
+            for probe in ("/set-context?sector=UNI", "/set-context?sector=Commerce", "/set-context?org=ABVV",
+                          "/set-context?country=France", "/home?sector=ICT&org=ABVV&country=France"):
+                c.get(probe)
+                with c.session_transaction() as sess:
+                    self.assertEqual((sess["country"], sess["organisation"]), ("Belgium", "ACV"), probe)
+                    self.assertIn(sess["sector"], ("Banking", "Insurances"), probe)
+            self.assertEqual(c.get("/act-as?user=OECD-Test").status_code, 403)
+            html = c.get("/home").get_data(as_text=True)
+            self.assertEqual(options(html, "sectorMenu"), ["Banking", "Insurances"])
+            self.assertNotIn('id="countryMenu"', html)
+            self.assertNotIn('id="orgMenu"', html)
+            user_controls = controls(html)
+
+        # 2. Tester: only Europe, UNI and its own organisation
+        with app.test_client() as c:
+            c.post("/login", data={"user": "TEST-Tester-1", "pincode": "5151"})
+            c.get("/set-context?sector=Commerce")
+            c.get("/set-context?country=Belgium")
+            with c.session_transaction() as sess:
+                self.assertEqual((sess["country"], sess["sector"], sess["organisation"]), ("Europe", "UNI", "UNI-Europe"))
+            html = c.get("/home").get_data(as_text=True)
+            self.assertIn(">Tester</span>", html)
+            self.assertNotIn('id="sectorMenu"', html)
+
+        # 3. Admin acting as an affiliate: the same top bar options as the affiliate, no admin pages
+        with app.test_client() as c:
+            c.post("/login", data={"user": "admin", "pincode": "1984"})
+            html = c.get("/home").get_data(as_text=True)
+            self.assertIn('id="countryMenu"', html)
+            self.assertIn(">Admin</span>", html)
+            self.assertIn("act-as?user=test-am-commerce-1", html)
+            res = c.get("/act-as?user=BE-ACV&next=/home", follow_redirects=True)
+            html = res.get_data(as_text=True)
+            self.assertIn("Acting as affiliate", html)
+            self.assertEqual(controls(html), user_controls)
+            self.assertNotIn('href="/admin"', html)
+            self.assertEqual(c.get("/admin").status_code, 302)
+            with c.session_transaction() as sess:
+                self.assertFalse(sess["is_admin"])
+                self.assertEqual(sess["login_user"], "admin")
+            # Data entered while acting lands in the account's own organisation and sector
+            c.post("/annual-results", data={"value_lump_sum_2026": "11"}, headers=ajax)
+            self.assertEqual(get_annual_results("ACV", [2026], sector="Banking")[("lump_sum", 2026)]["value"], 11)
+            # Acting as test-am-commerce-1: only its country, sector and organisation
+            c.get("/act-as?user=test-am-commerce-1")
+            c.get("/set-context?sector=Banking")
+            with c.session_transaction() as sess:
+                self.assertEqual(sess["sector"], "Commerce")
+                self.assertEqual(sess["country"], "Armenia")
+            html = c.get("/home").get_data(as_text=True)
+            self.assertNotIn('id="sectorMenu"', html)
+            self.assertNotIn('id="countryMenu"', html)
+            # An admin account cannot be acted as; back to the own account restores full access
+            c.get("/act-as?user=HIVA-Sem")
+            with c.session_transaction() as sess:
+                self.assertEqual(sess["user"], "test-am-commerce-1")
+            c.get("/act-as?user=admin")
+            with c.session_transaction() as sess:
+                self.assertTrue(sess["is_admin"])
+                self.assertEqual(sess["user"], "admin")
+            self.assertEqual(c.get("/admin").status_code, 200)
+
+    def test_long_format_accounts_testers_share_data_and_lockout(self):
+        from auth import set_user_pincode, get_user, is_user_blocked
+        ajax = {"X-Requested-With": "XMLHttpRequest"}
+        # Any PIN of the account's rows logs in; menus cascade country > organisation > sector
+        for pin in ("4321", "4322"):
+            with app.test_client() as c:
+                c.post("/login", data={"user": "MULTI-Union", "pincode": pin})
+                with c.session_transaction() as sess:
+                    self.assertEqual(sess.get("user"), "MULTI-Union", pin)
+        with app.test_client() as c:
+            c.post("/login", data={"user": "MULTI-Union", "pincode": "4321"})
+            with c.session_transaction() as sess:
+                self.assertEqual((sess["country"], sess["organisation"], sess["sector"]), ("Austria", "Union M AT", "Commerce"))
+            html = c.get("/home").get_data(as_text=True)
+            self.assertIn('id="countryMenu"', html)
+            self.assertNotIn('id="sectorMenu"', html)  # Austria: Commerce only
+            c.get("/set-context?country=Germany")
+            c.get("/set-context?sector=Banking")
+            with c.session_transaction() as sess:
+                self.assertEqual((sess["country"], sess["organisation"], sess["sector"]), ("Germany", "Union M DE", "Banking"))
+            c.post("/annual-results", data={"value_lump_sum_2026": "21"}, headers=ajax)
+            self.assertEqual(get_annual_results("Union M DE", [2026], sector="Banking")[("lump_sum", 2026)]["value"], 21)
+            c.get("/set-context?country=Austria")
+            with c.session_transaction() as sess:
+                self.assertEqual((sess["organisation"], sess["sector"]), ("Union M AT", "Commerce"))
+
+        # Testers all work on the same data: what one enters, the other sees
+        with app.test_client() as c:
+            c.post("/login", data={"user": "TEST-Tester-1", "pincode": "5151"})
+            c.post("/annual-results", data={"value_inflation_rate_2025": "2.2"}, headers=ajax)
+            html = c.get("/home").get_data(as_text=True)
+            self.assertIn('<span class="topbar-val">Tester org 1</span>', html)  # own organisation as label
+        with app.test_client() as c:
+            c.post("/login", data={"user": "TEST-Tester-2", "pincode": "5252"})
+            html = c.get("/annual-results").get_data(as_text=True)
+            self.assertIn('name="value_inflation_rate_2025" value="2.2"', html)
+        # It is UNI-Europe's UNI data: an admin opening UNI-Europe in sector UNI sees the same input
+        with app.test_client() as c:
+            c.post("/login", data={"user": "admin", "pincode": "1984"})
+            c.get("/set-context?org=UNI-Europe")
+            c.get("/set-context?sector=UNI")
+            html = c.get("/annual-results").get_data(as_text=True)
+            self.assertIn('name="value_inflation_rate_2025" value="2.2"', html)
+
+        # Lockout: every row of the handle gets 9999
+        set_user_pincode("MULTI-Union", "9999")
+        self.assertTrue(all(p == "9999" for p in get_user("MULTI-Union")["pincodes"]))
+        self.assertTrue(is_user_blocked("MULTI-Union"))
+        with app.test_client() as c:
+            c.post("/login", data={"user": "MULTI-Union", "pincode": "4321"})
+            self.assertEqual(c.get("/home").status_code, 302)
+        set_user_pincode("MULTI-Union", "4321")
+
+    def test_sector_in_intro_and_green_selector(self):
+        with self.client:
+            self.client.post("/login", data={"user": "BE-ACV", "pincode": "1234"}, follow_redirects=True)
+            for path in ("/home", "/annual-results", "/major-agreements", "/major-companies", "/export"):
+                html = self.client.get(path).get_data(as_text=True)
+                intro = html.split('class="page-intro"', 1)[1].split("</div>", 1)[0]
+                self.assertIn("<strong>Banking</strong>", intro, path)
+                self.assertIn("topbar-sector", html, path)
+
+    def test_pdf_report_escapes_text_and_shows_notes(self):
+        from models import generate_pdf_report, save_notes
+        save_companies("ACV", 2026, [{"company_name": "A & B <Ltd>", "union_density": "< 10%",
+                                      "comment": "T\nUses < and & signs"}], sector="Banking")
+        save_notes("ACV", "Banking", "Note with <tags> & ampersands")
+        pdf = generate_pdf_report(organisation="ACV", sector="Banking")
+        self.assertTrue(pdf.startswith(b"%PDF-"))
+        save_notes("ACV", "Banking", "")
 
 
 if __name__ == "__main__":

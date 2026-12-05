@@ -1400,3 +1400,151 @@ th .var-def::after {
   text-align: center;
   box-sizing: border-box;
 }
+
+/* Button row under each table: add/remove row, Notes and Save share one size and shape */
+.row-actions {
+  margin-top: 0.5rem;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.row-actions .add-row-btn,
+.row-actions .remove-row-btn {
+  margin: 0;
+}
+
+.row-btn {
+  font-family: inherit;
+  font-size: 0.8rem;
+  line-height: normal;
+  cursor: pointer;
+  color: #1a3a5c;
+  border: 1px solid #1a3a5c;
+  border-radius: 3px;
+  padding: 2px 10px;
+  background: #fff;
+}
+
+.row-btn:hover {
+  background: #eef3f8;
+}
+
+.notes-toggle[aria-expanded="true"] {
+  background: #eef3f8;
+}
+
+.row-btn-save {
+  background: #1a3a5c;
+  color: #fff;
+}
+
+.row-btn-save:hover {
+  background: #244d75;
+}
+
+/* Notes panel under each table */
+.notes-panel {
+  margin-top: 0.6rem;
+}
+
+.notes-panel[hidden] {
+  display: none;
+}
+
+.notes-hint {
+  margin: 0 0 0.3rem;
+  font-size: 0.8rem;
+  color: #555;
+}
+
+.notes-input {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.5rem;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: 0.85rem;
+  line-height: 1.4;
+  resize: vertical;
+}
+
+.word-count {
+  display: block;
+  margin-top: 0.2rem;
+  font-size: 0.75rem;
+  color: #666;
+  text-align: right;
+}
+
+.word-count.at-limit {
+  color: #c00;
+}
+
+/* Sector selector in the top bar: green, to stand out from the other context pills */
+.topbar-sector,
+.topbar-btn.topbar-sector {
+  background: #16a34a;
+  border-color: #4ade80;
+  color: #fff;
+}
+
+.topbar-btn.topbar-sector:hover {
+  background: #22c55e;
+  border-color: #86efac;
+}
+
+/* Account button: account type (Admin, Affiliate, Tester); amber while an admin acts as another account */
+.topbar-btn.topbar-account.acting {
+  background: #f59e0b;
+  border-color: #fcd34d;
+  color: #1f2937;
+}
+
+.topbar-btn.topbar-account.acting:hover {
+  background: #fbbf24;
+}
+
+.account-menu {
+  left: auto;
+  right: 0;
+  min-width: 260px;
+}
+
+.account-handle {
+  padding: 0.4rem 0.85rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #1a3a5c;
+}
+
+.account-type {
+  font-size: 0.72rem;
+  font-weight: 400;
+  color: #64748b;
+}
+
+.account-filter {
+  display: block;
+  width: calc(100% - 1.4rem);
+  margin: 0.4rem 0.7rem;
+  padding: 0.3rem 0.5rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: 0.8rem;
+  box-sizing: border-box;
+}
+
+.account-list {
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.topbar-menu a.account-logout {
+  border-top: 1px solid #e2e8f0;
+  margin-top: 0.25rem;
+}

@@ -192,6 +192,30 @@ function validateDecimalInput(el, allowNegative) {
   el.value = v;
 }
 
+// Euro amounts: while typing, keep digits and separators only (no truncation, so "2.500" can be typed);
+// on leaving the field, normaliseAmountInput turns "2.500" into 2500 and "1.234,56" into 1234.56.
+// The server applies the same rule (models._parse_optional_number with amount=True).
+function validateAmountInput(el) {
+  if (!el) return;
+  el.value = el.value.replace(/[^\d.,' ]/g, '');
+}
+
+function normaliseAmountInput(el) {
+  if (!el) return;
+  var s = el.value.trim();
+  if (!s) return;
+  var m = s.match(/^\d{1,3}([.,' ])\d{3}(?:\1\d{3})*([.,]\d{1,2})?$/);
+  if (m) {
+    var decimals = m[2] || '';
+    var body = decimals ? s.slice(0, s.length - decimals.length) : s;
+    s = body.split(m[1]).join('') + (decimals ? '.' + decimals.slice(1) : '');
+  }
+  s = s.replace(/[ ']/g, '').replace(/,/g, '.');
+  var num = parseFloat(s);
+  if (!/^(\d+\.?\d*|\.\d+)$/.test(s) || isNaN(num)) { el.value = ''; return; }
+  el.value = String(Math.round(num * 100) / 100);
+}
+
 function validatePercentInput(el) {
   validateDecimalInput(el, true);
 }
@@ -303,7 +327,7 @@ document.addEventListener('DOMContentLoaded', function () {
   // Find active data-entry form
   var form = document.querySelector('form.data-entry-form, form#annual-results-form, form#agreements-form, form#companies-form, form#survey-form');
   if (!form) {
-    // Not a data entry page (login, home, admin, export, example)
+    // Not a data entry page (login, admin, export)
     // Never attach auto-save, unload prompts, or beforeunload listeners
     return;
   }
@@ -427,3 +451,70 @@ document.addEventListener('DOMContentLoaded', function () {
     }
   });
 });
+
+// Word limits: any input or textarea with data-max-words is cut at that number of words while typing.
+// data-count-target names an element that shows "n / max words".
+function limitWordsValue(text, max) {
+  var count = 0;
+  for (var i = 0; i < text.length; i++) {
+    if (!/\s/.test(text[i]) && (i === 0 || /\s/.test(text[i - 1]))) {
+      count++;
+      if (count > max) return { text: text.slice(0, i).replace(/\s+$/, ''), count: max, cut: true };
+    }
+  }
+  return { text: text, count: count, cut: false };
+}
+
+function applyWordLimit(el) {
+  var max = parseInt(el.getAttribute('data-max-words'), 10);
+  if (!max) return;
+  var r = limitWordsValue(el.value, max);
+  if (r.cut) el.value = r.text;
+  var target = document.getElementById(el.getAttribute('data-count-target') || '');
+  if (target) {
+    target.textContent = r.count + ' / ' + max + ' words';
+    target.classList.toggle('at-limit', r.count >= max);
+  }
+}
+
+document.addEventListener('input', function (e) {
+  if (e.target.matches && e.target.matches('[data-max-words]')) applyWordLimit(e.target);
+}, true);
+
+// Notes panel under each table: open by default; the Notes button closes and reopens it.
+// The choice is kept in the browser, so it holds across pages.
+function setNotesOpen(open) {
+  var panel = document.getElementById('notesPanel');
+  if (!panel) return;
+  panel.hidden = !open;
+  document.querySelectorAll('.notes-toggle').forEach(function (btn) {
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  });
+}
+
+function toggleNotes(btn) {
+  var open = btn.getAttribute('aria-expanded') !== 'true';
+  setNotesOpen(open);
+  try { localStorage.setItem('unicompass_notes_open', open ? '1' : '0'); } catch (e) { /* storage blocked */ }
+  if (open) {
+    var input = document.getElementById('notesInput');
+    if (input) input.focus();
+  }
+}
+
+document.addEventListener('DOMContentLoaded', function () {
+  document.querySelectorAll('[data-max-words]').forEach(applyWordLimit);
+  var stored = null;
+  try { stored = localStorage.getItem('unicompass_notes_open'); } catch (e) { /* storage blocked */ }
+  if (stored === '0') setNotesOpen(false);
+});
+
+// Account menu (admins): filter the act-as list by handle, organisation, country, sector or type
+function filterAccounts(input) {
+  var term = input.value.trim().toLowerCase();
+  var menu = input.closest('.account-menu');
+  if (!menu) return;
+  menu.querySelectorAll('.account-list a').forEach(function (a) {
+    a.style.display = !term || (a.getAttribute('data-search') || '').indexOf(term) !== -1 ? '' : 'none';
+  });
+}

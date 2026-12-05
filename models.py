@@ -4,6 +4,7 @@ Uses SQLite via the sqlite3 standard library — no ORM required.
 """
 
 import csv
+import re
 import sqlite3
 import os
 import datetime
@@ -12,7 +13,7 @@ import collections
 from zipfile import ZipFile
 from io import BytesIO, StringIO
 from contextlib import contextmanager
-from config import DATABASE, EXPORT_DIR, COUNTRIES_CSV, ALLOWED_SECTORS
+from config import DATABASE, EXPORT_DIR, COUNTRIES_CSV, ALLOWED_SECTORS, YEARS, DEFAULT_YEAR, NOTES_MAX_WORDS
 from migrations import migrate as migrate_legacy_data
 
 
@@ -70,7 +71,7 @@ def init_db():
                 sector       TEXT    DEFAULT '',
                 variable     TEXT    NOT NULL,
                 year         INTEGER NOT NULL,
-                value        TEXT    DEFAULT '',
+                value        NUMERIC DEFAULT NULL,
                 comment      TEXT    DEFAULT '',
                 qual_value   TEXT    DEFAULT '',
                 row_mode     TEXT    DEFAULT '',
@@ -91,7 +92,7 @@ def init_db():
                 lump_sum           REAL    DEFAULT NULL,
                 bargaining_climate TEXT    DEFAULT '',
                 comment            TEXT    DEFAULT '',
-                duration           TEXT    DEFAULT '',
+                duration           NUMERIC DEFAULT NULL,
                 working_time_change TEXT   DEFAULT '',
                 other_changes      TEXT    DEFAULT ''
             );
@@ -135,9 +136,62 @@ def init_db():
                 updated_at   TEXT    NOT NULL DEFAULT (datetime('now')),
                 UNIQUE(survey_id, user)
             );
+
+            CREATE TABLE IF NOT EXISTS notes (
+                organisation TEXT    NOT NULL,
+                sector       TEXT    NOT NULL DEFAULT '',
+                notes        TEXT    DEFAULT '',
+                updated_by   TEXT    DEFAULT '',
+                updated_at   TEXT    NOT NULL DEFAULT (datetime('now')),
+                PRIMARY KEY (organisation, sector)
+            );
         """)
         # Bring older databases up to date (renamed variables, sector split, numeric durations)
         migrate_legacy_data(db)
+
+
+def limit_words(text, max_words):
+    """Cut free text to max_words words; line breaks within the kept part are preserved."""
+    text = (text or "").strip()
+    if not text or max_words is None:
+        return text
+    count = 0
+    for i, ch in enumerate(text):
+        if not ch.isspace() and (i == 0 or text[i - 1].isspace()):
+            count += 1
+            if count > max_words:
+                return text[:i].rstrip()
+    return text
+
+
+def get_notes(organisation, sector=""):
+    """Return the notes text of an organisation and sector, or an empty string."""
+    if not organisation:
+        return ""
+    with get_db() as db:
+        row = db.execute(
+            "SELECT notes FROM notes WHERE organisation = ? AND sector = ?",
+            (organisation, sector or ""),
+        ).fetchone()
+    return row["notes"] if row else ""
+
+
+def save_notes(organisation, sector, text, username=""):
+    """Store the notes of an organisation and sector (max NOTES_MAX_WORDS words); empty text deletes them."""
+    if not organisation:
+        return
+    text = limit_words(text, NOTES_MAX_WORDS)
+    with get_db() as db:
+        if text:
+            db.execute(
+                """INSERT INTO notes (organisation, sector, notes, updated_by, updated_at)
+                   VALUES (?, ?, ?, ?, datetime('now'))
+                   ON CONFLICT(organisation, sector) DO UPDATE SET
+                     notes = excluded.notes, updated_by = excluded.updated_by, updated_at = excluded.updated_at""",
+                (organisation, sector or "", text, username or ""),
+            )
+        else:
+            db.execute("DELETE FROM notes WHERE organisation = ? AND sector = ?", (organisation, sector or ""))
 
 
 def check_login_rate_limit(user):
@@ -241,7 +295,7 @@ def get_annual_results(organisation, years=None, sector=None):
                 ).fetchall()
     result = {}
     for r in rows:
-        val = r["value"] or ""
+        val = r["value"] if r["value"] is not None else ""  # 0 is a value, not missing
         qual = r["qual_value"] or ""
         comment = r["comment"] or ""
         row_mode = r["row_mode"] or ""
@@ -288,8 +342,8 @@ def save_annual_results(organisation, data, sector=""):
             db.execute(
                 "INSERT INTO annual_results (organisation, sector, variable, year, value, comment, qual_value, row_mode) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (organisation, item_sec, d["variable"], d["year"], d.get("value", ""), d.get("comment", ""),
-                 d.get("qual_value", ""), d.get("row_mode", ""))
+                (organisation, item_sec, d["variable"], d["year"], _numeric_or_none(d.get("value")),
+                 d.get("comment", ""), d.get("qual_value", ""), d.get("row_mode", ""))
             )
 
 
@@ -311,39 +365,52 @@ def get_agreements(organisation, year, sector=None):
     return [dict(r) for r in rows]
 
 
-def _parse_optional_number(val, max_decimals=2):
-    """Parse numeric input to int (if whole) or float rounded to max_decimals, or None if empty."""
-    if val is None:
+# Thousands separators: "2.500", "2,500", "1.234.567", optionally followed by decimals ("2.500,50", "2,500.50")
+_THOUSANDS_RE = re.compile(r"^-?\d{1,3}([.,'\s])\d{3}(\1\d{3})*([.,]\d{1,2})?$")
+
+
+def _numeric_or_none(val):
+    """Value for a NUMERIC column: None for empty input, otherwise the value (numbers stay numbers)."""
+    if val is None or (isinstance(val, str) and val.strip() == ""):
         return None
-    val_str = str(val).strip().replace(",", ".")
-    clean = ""
-    for c in val_str:
-        if c.isdigit() or c == "." or (c == "-" and not clean):
-            clean += c
-    if not clean or clean == "-" or clean == ".":
+    return val
+
+
+def _parse_optional_number(val, max_decimals=2, amount=False):
+    """
+    Parse numeric input to int (if whole) or float rounded to max_decimals, or None if empty or not a number.
+    A decimal comma is accepted ("2,5" -> 2.5). With amount=True (euro amounts), a separator followed by
+    exactly three digits is read as a thousands separator ("2.500" -> 2500, "1.234,56" -> 1234.56);
+    percentages and durations are never written that way, so they keep "2.500" as 2.5.
+    """
+    if val is None or isinstance(val, bool):
         return None
-    try:
-        f = float(clean)
-        f_round = round(f, max_decimals)
-        if f_round == int(f_round):
-            return int(f_round)
-        return f_round
-    except ValueError:
-        return None
+    if isinstance(val, (int, float)):
+        num = float(val)
+    else:
+        s = str(val).strip().replace("\u00a0", " ").replace("\u202f", " ").replace("%", "").replace("€", "").strip()
+        if not s:
+            return None
+        if amount and _THOUSANDS_RE.match(s):
+            m = _THOUSANDS_RE.match(s)
+            sep = m.group(1)
+            decimals = m.group(3) or ""
+            body = s[: len(s) - len(decimals)] if decimals else s
+            s = body.replace(sep, "") + ("." + decimals[1:] if decimals else "")
+        s = s.replace(" ", "").replace(",", ".")
+        if not re.fullmatch(r"-?(\d+\.?\d*|\.\d+)", s):
+            return None
+        num = float(s)
+    num = round(num, max_decimals)
+    return int(num) if num == int(num) else num
 
 
 def _parse_optional_int(val):
-    """Parse integer input or None if empty."""
-    if val is None:
+    """Parse a count (workers, unions): whole and not negative, thousands separators allowed; else None."""
+    num = _parse_optional_number(val, max_decimals=0, amount=True)
+    if num is None or num < 0:
         return None
-    val_str = str(val).strip()
-    digits = "".join(c for c in val_str if c.isdigit() or (c == "-" and not val_str.startswith("-") is False))
-    if not digits or digits == "-":
-        return None
-    try:
-        return int(digits)
-    except ValueError:
-        return None
+    return int(num)
 
 
 parse_optional_number = _parse_optional_number
@@ -367,7 +434,7 @@ def save_agreements(organisation, year, rows, sector=""):
                 (organisation, sec, year, i, r.get("company_name", ""), wage_inc,
                  workers_aff, r.get("level", ""), r.get("date_of_agreement", ""),
                  lump_s, r.get("bargaining_climate", ""), r.get("comment", ""),
-                 r.get("duration", ""), r.get("working_time_change", ""), r.get("other_changes", ""))
+                 _numeric_or_none(r.get("duration")), r.get("working_time_change", ""), r.get("other_changes", ""))
             )
 
 
@@ -553,19 +620,21 @@ def _export_xlsx(organisation=None, sector=None):
     default = wb.active
     sheet_count = 0
     with get_db() as db:
-        for table in ("annual_results", "agreements", "companies"):
+        for table in ("annual_results", "agreements", "companies", "notes"):
+            order = "organisation, sector" if table == "notes" else "organisation, year"
             if organisation and sector and sector.lower() != "all":
                 rows = db.execute(
-                    f"SELECT * FROM {table} WHERE organisation = ? AND sector = ? ORDER BY organisation, year",
+                    f"SELECT * FROM {table} WHERE organisation = ? AND sector = ? ORDER BY {order}",
                     (organisation, sector)
                 ).fetchall()
             elif organisation:
                 rows = db.execute(
-                    f"SELECT * FROM {table} WHERE organisation = ? ORDER BY organisation, year",
+                    f"SELECT * FROM {table} WHERE organisation = ? ORDER BY {order}",
                     (organisation,)
                 ).fetchall()
             else:
-                rows = db.execute(f"SELECT * FROM {table} ORDER BY organisation, sector, year").fetchall()
+                full_order = "organisation, sector" if table == "notes" else "organisation, sector, year"
+                rows = db.execute(f"SELECT * FROM {table} ORDER BY {full_order}").fetchall()
             if not rows:
                 continue
             ws = wb.create_sheet(title=table)
@@ -603,8 +672,9 @@ def export_all():
     orgs_set = set()
 
     with get_db() as db:
-        for table in ("annual_results", "agreements", "companies"):
-            rows = [dict(r) for r in db.execute(f"SELECT * FROM {table} ORDER BY organisation, sector, year").fetchall()]
+        for table in ("annual_results", "agreements", "companies", "notes"):
+            order = "organisation, sector" if table == "notes" else "organisation, sector, year"
+            rows = [dict(r) for r in db.execute(f"SELECT * FROM {table} ORDER BY {order}").fetchall()]
             if rows:
                 # 1. Full database CSV (all affiliates and sectors)
                 all_path = os.path.join(EXPORT_DIR, f"{table}.csv")
@@ -684,7 +754,7 @@ def generate_export_zip(org_filter=None, sector_filter=None, is_admin=False):
     with ZipFile(buf, "w") as zf:
         if is_admin and not org_filter:
             # Full database dump for administrator
-            for fname in ("unicompass.xlsx", "unicompass_report.pdf", "annual_results.csv", "agreements.csv", "companies.csv", "survey_responses.csv"):
+            for fname in ("unicompass.xlsx", "unicompass_report.pdf", "annual_results.csv", "agreements.csv", "companies.csv", "notes.csv", "survey_responses.csv"):
                 fpath = os.path.join(EXPORT_DIR, fname)
                 if os.path.isfile(fpath) and fname not in zf.namelist():
                     zf.write(fpath, arcname=fname)
@@ -741,16 +811,24 @@ ANNUAL_VARIABLES_EXPORT = [
 
 
 def format_duration(value):
-    """Display a stored agreement duration: numbers as years, legacy bracket labels unchanged."""
+    """Display a stored agreement duration in years ("1 year", "2.5 years"); empty if missing."""
+    num = _parse_optional_number(value, max_decimals=1)
+    if num is None:
+        return ""
+    return f"{num} year" if num == 1 else f"{num} years"
+
+
+def _fmt_number(value, thousands=False):
+    """Display a stored number without a trailing '.0' (300.0 -> 300); None or '' -> ''."""
     if value is None or str(value).strip() == "":
         return ""
-    v = str(value).strip()
     try:
-        num = float(v)
-    except ValueError:
-        return v
-    num_str = str(int(num)) if num == int(num) else str(num)
-    return f"{num_str} year" if num == 1 else f"{num_str} years"
+        num = float(value)
+    except (TypeError, ValueError):
+        return str(value).strip()
+    if num == int(num):
+        return f"{int(num):,}" if thousands else str(int(num))
+    return f"{num:,}" if thousands else str(num)
 
 
 def _extract_title(text):
@@ -768,6 +846,14 @@ def generate_pdf_report(organisation=None, sector=None, is_admin=False):
     from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, HRFlowable
     from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
     from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
+    from xml.sax.saxutils import escape
+
+    # Paragraph parses its text as markup: user text such as "< 10%" or "A & B" must be escaped.
+    # Markup is used only through RawParagraph, with escaped values.
+    RawParagraph = Paragraph
+
+    def Paragraph(text, style):  # noqa: N802 (shadows the reportlab class on purpose)
+        return RawParagraph(escape(str(text)), style)
 
     buf = BytesIO()
     doc = SimpleDocTemplate(
@@ -823,18 +909,18 @@ def generate_pdf_report(organisation=None, sector=None, is_admin=False):
 
     story = []
     
-    org_label = organisation or ('All Affiliates' if is_admin else 'General')
-    sec_label = sector or 'All Sectors'
+    org_label = organisation or ('All affiliates' if is_admin else 'General')
+    sec_label = sector or 'All sectors'
     now_str = datetime.datetime.now().strftime('%Y-%m-%d')
     
-    story.append(Paragraph('UNI Compass — Collective Bargaining Report', title_style))
-    story.append(Paragraph(f'Organisation: <b>{org_label}</b> &nbsp;|&nbsp; Sector: <b>{sec_label}</b> &nbsp;|&nbsp; Generated: <b>{now_str}</b>', sub_style))
+    story.append(Paragraph('UNI Compass — Collective bargaining report', title_style))
+    story.append(RawParagraph(f'Organisation: <b>{escape(org_label)}</b> &nbsp;|&nbsp; Sector: <b>{escape(sec_label)}</b> &nbsp;|&nbsp; Generated: <b>{now_str}</b>', sub_style))
     story.append(HRFlowable(width='100%', thickness=1, color=colors.HexColor('#1a3a5c'), spaceBefore=0, spaceAfter=6))
 
-    years = list(range(2023, 2028))
+    years = list(YEARS)
     
     # --- 1. Annual Results ---
-    story.append(Paragraph('1. Annual Results', h2_style))
+    story.append(Paragraph('1. Annual results', h2_style))
     saved_annual = get_annual_results(organisation, years=years, sector=sector) if organisation else {}
     
     ann_headers = [Paragraph('Variable', th_left)] + [Paragraph(str(y), th_style) for y in years]
@@ -848,7 +934,7 @@ def generate_pdf_report(organisation=None, sector=None, is_admin=False):
             cmt = _extract_title(cdata.get('comment', ''))
             
             if val is not None and str(val).strip() != '':
-                val_str = str(val).strip()
+                val_str = _fmt_number(val)
                 if vkey in ('collective_bargaining_coverage', 'median_pay_increase', 'inflation_rate', 'sectoral_productivity'):
                     display_text = f"{val_str}%" if not val_str.endswith('%') else val_str
                 elif vkey in ('lump_sum', 'median_monthly_wage'):
@@ -864,7 +950,8 @@ def generate_pdf_report(organisation=None, sector=None, is_admin=False):
             row.append(Paragraph(display_text, cell_center))
         ann_data.append(row)
     
-    t_ann = Table(ann_data, colWidths=[240] + [110]*len(years))
+    # Same total width as the agreement and company tables (790 pt), whatever the number of years
+    t_ann = Table(ann_data, colWidths=[240] + [550 / len(years)] * len(years))
     t_ann.setStyle(TableStyle([
         ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#1a3a5c')),
         ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
@@ -886,11 +973,11 @@ def generate_pdf_report(organisation=None, sector=None, is_admin=False):
                 ag_years_with_data.append((y, valid))
 
     if not ag_years_with_data:
-        default_export_year = 2026 if 2026 in years else years[-1]
+        default_export_year = DEFAULT_YEAR if DEFAULT_YEAR in years else years[-1]
         ag_years_with_data = [(default_export_year, [])]
 
     for y, ag_rows in ag_years_with_data:
-        story.append(Paragraph(f'2. Major Agreements ({y})', h2_style))
+        story.append(Paragraph(f'2. Major agreements ({y})', h2_style))
         ag_headers = [
             Paragraph('#', th_style),
             Paragraph('Reference / Company', th_left),
@@ -906,28 +993,11 @@ def generate_pdf_report(organisation=None, sector=None, is_admin=False):
         ag_table_data = [ag_headers]
         if ag_rows:
             for idx, r in enumerate(ag_rows, 1):
-                wage_val = r.get('wage_increase')
-                if wage_val is not None and str(wage_val).strip() != '':
-                    wage_str = str(wage_val).strip()
-                    wage_disp = f"{wage_str}%" if not wage_str.endswith('%') else wage_str
-                else:
-                    wage_disp = '—'
-
-                lump_val = r.get('lump_sum')
-                if lump_val is not None and str(lump_val).strip() != '':
-                    lump_str = str(lump_val).strip()
-                    lump_disp = f"{lump_str} €" if not lump_str.endswith('€') else lump_str
-                else:
-                    lump_disp = '—'
-
-                workers_val = r.get('workers_affected')
-                if workers_val is not None and str(workers_val).strip() != '':
-                    try:
-                        workers_disp = f"{int(workers_val):,}"
-                    except (ValueError, TypeError):
-                        workers_disp = str(workers_val)
-                else:
-                    workers_disp = '—'
+                wage_str = _fmt_number(r.get('wage_increase'))
+                wage_disp = f"{wage_str}%" if wage_str else '—'
+                lump_str = _fmt_number(r.get('lump_sum'))
+                lump_disp = f"{lump_str} €" if lump_str else '—'
+                workers_disp = _fmt_number(r.get('workers_affected'), thousands=True) or '—'
 
                 ag_table_data.append([
                     Paragraph(str(idx), cell_center),
@@ -961,16 +1031,16 @@ def generate_pdf_report(organisation=None, sector=None, is_admin=False):
     if organisation:
         for y in sorted(years, reverse=True):
             rows = get_companies(organisation, y, sector=sector)
-            valid = [r for r in rows if any(r.get(k) for k in ('company_name', 'workers', 'agreement', 'union_density', 'comment'))]
+            valid = [r for r in rows if any(r.get(k) is not None and str(r.get(k)).strip() != '' for k in COMPANY_CONTENT_FIELDS)]
             if valid:
                 co_years_with_data.append((y, valid))
 
     if not co_years_with_data:
-        default_export_year = 2026 if 2026 in years else years[-1]
+        default_export_year = DEFAULT_YEAR if DEFAULT_YEAR in years else years[-1]
         co_years_with_data = [(default_export_year, [])]
 
     for y, co_rows in co_years_with_data:
-        story.append(Paragraph(f'3. Major Companies ({y})', h2_style))
+        story.append(Paragraph(f'3. Major companies ({y})', h2_style))
         co_headers = [
             Paragraph('#', th_style),
             Paragraph('Company name', th_left),
@@ -989,10 +1059,10 @@ def generate_pdf_report(organisation=None, sector=None, is_admin=False):
                 co_table_data.append([
                     Paragraph(str(idx), cell_center),
                     Paragraph(r.get('company_name', '') or '—', cell_bold),
-                    Paragraph(str(r.get('workers', '')) if r.get('workers') else '—', cell_center),
+                    Paragraph(_fmt_number(r.get('workers'), thousands=True) or '—', cell_center),
                     Paragraph(r.get('mnc', '') or '—', cell_center),
                     Paragraph(r.get('agreement', '') or '—', cell_center),
-                    Paragraph(str(r.get('number_of_unions', '')) if r.get('number_of_unions') else '—', cell_center),
+                    Paragraph(_fmt_number(r.get('number_of_unions')) or '—', cell_center),
                     Paragraph(r.get('union_density', '') or '—', cell_center),
                     Paragraph(r.get('worker_representation', '') or '—', cell_center),
                     Paragraph(r.get('ewc_presence', '') or '—', cell_center),
@@ -1012,6 +1082,12 @@ def generate_pdf_report(organisation=None, sector=None, is_admin=False):
         ]))
         story.append(t_co)
         story.append(Spacer(1, 10))
+
+    # --- 4. Notes ---
+    notes_text = get_notes(organisation, sector or "") if organisation else ""
+    if notes_text:
+        story.append(Paragraph('4. Notes', h2_style))
+        story.append(RawParagraph(escape(notes_text).replace('\n', '<br/>'), cell_style))
 
     doc.build(story)
     return buf.getvalue()
@@ -1044,7 +1120,7 @@ def backup_database_csv_zip():
     with get_db() as db:
         tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('login_attempts', 'login_bans')").fetchall()]
         ordered_tables = []
-        for pref in ("annual_results", "agreements", "companies", "survey_responses"):
+        for pref in ("annual_results", "agreements", "companies", "notes", "survey_responses"):
             if pref in tables:
                 ordered_tables.append(pref)
         for t in tables:
@@ -1076,7 +1152,7 @@ def backup_database_xlsx():
     with get_db() as db:
         tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('login_attempts', 'login_bans')").fetchall()]
         ordered_tables = []
-        for pref in ("annual_results", "agreements", "companies", "survey_responses"):
+        for pref in ("annual_results", "agreements", "companies", "notes", "survey_responses"):
             if pref in tables:
                 ordered_tables.append(pref)
         for t in tables:
@@ -1112,7 +1188,7 @@ SURVEYS = {
         "title": "Ad hoc survey 2026",
         "subtitle": "development feedback",
         "intro": (
-            "Please fill in this short questionnaire to evaluate the UNI-COMPASS platform and leave suggestions for for further development."
+            "Please fill in this short questionnaire to evaluate the UNI-COMPASS platform and leave suggestions for further development."
         ),
         "questions": [
             {
@@ -1125,14 +1201,14 @@ SURVEYS = {
             {
                 "id": "q2",
                 "field": "q2_rating",
-                "text": "Rate the usefulness of UNI-COMPASS for monitoring your sector's bargaining results over time?",
+                "text": "Rate the usefulness of UNI-COMPASS for monitoring your sector's bargaining results over time.",
                 "type": "stars",
                 "max_stars": 5,
             },
             {
                 "id": "q3",
                 "field": "q3_rating",
-                "text": "Rate the value of an annual report with bargaining results across Europe useful for your organisation?",
+                "text": "Rate the value of annual reports with bargaining results across Europe for your organisation.",
                 "type": "stars",
                 "max_stars": 5,
             },

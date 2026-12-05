@@ -1,7 +1,8 @@
 import csv
+import re
 import os
 import shutil
-from config import USERS_CSV, COUNTRIES_CSV, BASE_DIR, DATA_DIR, ALLOWED_SECTORS, SECTOR_ALIASES
+from config import USERS_CSV, COUNTRIES_CSV, BASE_DIR, DATA_DIR, ALLOWED_SECTORS, TEST_SECTOR, UNI_ORGANISATION
 
 
 BLOCKED_PINCODE = "9999"
@@ -9,21 +10,11 @@ BLOCKED_PINCODE = "9999"
 
 def parse_sectors(sector_field):
     """
-    Return the allowed sectors listed in a users.csv sector field, in ALLOWED_SECTORS order.
-    Accepts comma-separated names and legacy aliases (Finance -> Banking, Insurance).
-    Returns an empty list for "all"/"UNI" (callers treat those as cross-sectoral).
+    Return [sector] for a users.csv sector value that names one allowed sector (case ignored), else [].
+    users.csv is in long format: one row per combination of account, organisation, country and sector.
     """
-    names = []
-    for raw in (sector_field or "").split(","):
-        name = raw.strip()
-        if not name:
-            continue
-        alias = {k.lower(): v for k, v in SECTOR_ALIASES.items()}.get(name.lower())
-        if alias:
-            names.extend(alias)
-        else:
-            names.extend(s for s in ALLOWED_SECTORS if s.lower() == name.lower())
-    return [s for s in ALLOWED_SECTORS if s in names]
+    name = (sector_field or "").strip().lower()
+    return [s for s in ALLOWED_SECTORS if s.lower() == name]
 
 
 def _ensure_users_csv():
@@ -123,21 +114,117 @@ def load_users():
     return users
 
 
+def load_accounts():
+    """
+    Group the users.csv rows by handle (long format: one row per organisation, country and sector).
+    Each account keeps the fields of its first row (user, organisation, country, sector, pincode)
+    and adds: rows (all its rows), pincodes (all its PINs) and is_admin (any row flagged admin).
+    """
+    accounts = {}
+    for row in load_users():
+        key = row["user"].lower()
+        account = accounts.get(key)
+        if account is None:
+            account = dict(row)
+            account["rows"], account["pincodes"] = [], []
+            accounts[key] = account
+        account["rows"].append(row)
+        account["is_admin"] = bool(account["is_admin"] or row["is_admin"])
+        if row["pincode"] and row["pincode"] not in account["pincodes"]:
+            account["pincodes"].append(row["pincode"])
+    return accounts
+
+
 def get_user(username):
-    """Return user dict if username matches, None otherwise."""
-    uname = username.strip().lower()
-    for user in load_users():
-        if user["user"].strip().lower() == uname:
-            return user
-    return None
+    """Return the account (all its rows grouped) for a handle, case ignored; None if unknown."""
+    return load_accounts().get((username or "").strip().lower())
+
+
+# Account types:
+# - admin:     a row with is_admin = 1; sees everything and can act as any tester or affiliate
+# - tester:    institutional test account, rows with sector UNI; works in the fictional sector UNI, Europe,
+#              on the UNI data of UNI-Europe (UNI_ORGANISATION), like UNI Europa staff; its own organisation is a label
+# - affiliate: a union; one row per organisation, country and sector it covers
+
+
+def account_triplets(user):
+    """
+    (country, sector, data organisation) combinations of a tester or affiliate, from its own rows, in order.
+    Rows with a sector that is neither an allowed sector nor UNI are ignored.
+    """
+    triplets = []
+    for row in (user or {}).get("rows") or ([user] if user else []):
+        sector = (row.get("sector") or "").strip()
+        if sector.upper() == TEST_SECTOR:
+            triplet = ("Europe", TEST_SECTOR, UNI_ORGANISATION)
+        elif parse_sectors(sector):
+            triplet = ((row.get("country") or "").strip() or "Europe", parse_sectors(sector)[0],
+                       (row.get("organisation") or "").strip())
+        else:
+            continue
+        if triplet not in triplets:
+            triplets.append(triplet)
+    return triplets
+
+
+def user_sectors(user):
+    """Sectors an account can open: admins all (UNI first), others the sectors of their rows."""
+    if not user:
+        return []
+    if user.get("is_admin"):
+        return [TEST_SECTOR] + list(ALLOWED_SECTORS)
+    present = {s for (_, s, _) in account_triplets(user)}
+    return ([TEST_SECTOR] if TEST_SECTOR in present else []) + [s for s in ALLOWED_SECTORS if s in present]
+
+
+def account_type(user):
+    """'admin', 'tester' or 'affiliate'; None for no user or an account without a valid row."""
+    if not user:
+        return None
+    if user.get("is_admin"):
+        return "admin"
+    sectors = user_sectors(user)
+    if not sectors:
+        return None
+    return "tester" if sectors == [TEST_SECTOR] else "affiliate"
+
+
+def user_country(user):
+    """Country the account opens in: its first valid row's country (Europe for testers and admins)."""
+    triplets = account_triplets(user) if user and not user.get("is_admin") else []
+    return triplets[0][0] if triplets else ((user or {}).get("country") or "Europe")
+
+
+def data_organisation(user):
+    """Organisation the account's input is stored under when it opens: UNI-Europe for testers."""
+    triplets = account_triplets(user) if user and not user.get("is_admin") else []
+    return triplets[0][2] if triplets else (user or {}).get("organisation", "")
+
+
+def list_act_as_accounts():
+    """Accounts an admin can act as: every tester and affiliate, testers first, then by handle."""
+    accounts = []
+    for u in load_accounts().values():
+        kind = account_type(u)
+        if kind not in ("tester", "affiliate"):
+            continue
+        rows = account_triplets(u)
+        accounts.append({
+            "user": u["user"],
+            "type": kind,
+            "organisation": u.get("organisation", ""),
+            "search": " ".join([u["user"], kind] + [" ".join(t) for t in rows]
+                               + [r.get("organisation", "") for r in u["rows"]]).lower(),
+        })
+    return sorted(accounts, key=lambda a: (a["type"] != "tester", a["user"].lower()))
 
 
 def is_user_blocked(username):
-    """Return True if user's pincode is 9999, False otherwise."""
+    """True when every PIN of the account is 9999 (five failed logins block all rows of a handle)."""
     user = get_user(username)
-    if not user:
+    if not user or not user["pincodes"]:
         return False
-    return user.get("pincode", "").strip() == BLOCKED_PINCODE
+    return all(p == BLOCKED_PINCODE for p in user["pincodes"])
 
 
 def set_user_pincode(username, new_pincode):
@@ -188,33 +275,20 @@ def get_all_sectors():
 
 def authenticate(username, pincode):
     """
-    Verify user + pincode against the CSV.
-    Returns the user dict on success with available sectors, or None on failure.
-    Pincode 9999 is always blocked.
+    Verify a handle and PIN against users.csv. Any PIN of the account's rows is accepted, except 9999.
+    Returns the account with 'sectors' and 'account_type', or None (also for an account without a valid row).
     """
-    uname = username.strip().lower()
-    pcode = pincode.strip()
-
-    # Pincode 9999 is always blocked
+    pcode = (pincode or "").strip()
     if pcode == BLOCKED_PINCODE:
         return None
-
-    all_known_sectors = get_all_sectors()
-
-    for user in load_users():
-        if user["user"].strip().lower() == uname:
-            # Block users whose assigned pincode is 9999
-            if user["pincode"].strip() == BLOCKED_PINCODE:
-                return None
-            if user["pincode"].strip() == pcode:
-                user_sectors = []
-                if user["is_admin"] or user["sector"].strip().lower() in ("all", "uni"):
-                    user_sectors = list(all_known_sectors)
-                else:
-                    user_sectors = parse_sectors(user["sector"])
-                user["sectors"] = user_sectors or ["Commerce"]
-                return user
-    return None
+    user = get_user(username)
+    if not user or pcode not in user["pincodes"]:
+        return None
+    user["account_type"] = account_type(user)
+    if user["account_type"] is None:
+        return None
+    user["sectors"] = user_sectors(user)
+    return user
 
 
 def get_all_organisations():
@@ -229,165 +303,61 @@ def get_all_organisations():
 
 def get_all_org_sector_combinations():
     """
-    Return sorted list of dicts for every distinct (organisation, sector) combination
-    present in users.csv, restricted to allowed sectors.
+    Every (organisation, sector) combination in users.csv, with its country and accounts, for the admin
+    overview. Admins' own organisations get every allowed sector; testers work on UNI-Europe's UNI data.
     """
-    combos = []
-    seen = set()
-    for user in load_users():
-        org = user.get("organisation", "").strip()
-        sec = user.get("sector", "").strip() or "UNI"
-        country = user.get("country", "").strip()
-        uname = user.get("user", "").strip()
-        is_admin = user.get("is_admin", False)
-        if not org:
-            continue
-
-        if sec.lower() in ("all", "uni") or is_admin:
-            sectors = list(ALLOWED_SECTORS)
+    combos = {}
+    for user in load_accounts().values():
+        if user["is_admin"]:
+            entries = [(r.get("country") or "Europe", s, r["organisation"])
+                       for r in user["rows"] if r.get("organisation") for s in ALLOWED_SECTORS]
         else:
-            sectors = parse_sectors(sec)
-            if not sectors:
-                continue
-
-        for s in sectors:
-            key = (org, s)
-            if key not in seen:
-                seen.add(key)
-                combos.append({
-                    "organisation": org,
-                    "sector": s,
-                    "country": country,
-                    "users": [uname] if uname else [],
-                    "is_admin": is_admin,
-                })
-            else:
-                for c in combos:
-                    if c["organisation"] == org and c["sector"] == s:
-                        if uname and uname not in c["users"]:
-                            c["users"].append(uname)
-    return sorted(combos, key=lambda x: (x["organisation"].lower(), x["sector"].lower()))
+            entries = account_triplets(user)
+        for country, sector, org in entries:
+            combo = combos.setdefault((org, sector), {
+                "organisation": org, "sector": sector, "country": country, "users": [],
+                "is_admin": user["is_admin"],
+            })
+            if user["user"] not in combo["users"]:
+                combo["users"].append(user["user"])
+    return sorted(combos.values(), key=lambda x: (x["organisation"].lower(), x["sector"].lower()))
 
 
 def get_all_context_triplets():
-    """
-    Return sorted list of distinct (country, sector, organisation) tuples
-    across all entries in users.csv, restricted to ALLOWED_SECTORS.
-    """
+    """Every (country, sector, organisation) combination: admins' organisations in all sectors, plus all accounts' rows."""
     triplets = set()
-    for user in load_users():
-        org = user.get("organisation", "").strip()
-        sec = user.get("sector", "").strip() or "UNI"
-        country = user.get("country", "").strip()
-        is_admin = user.get("is_admin", False)
-        if not org or not country:
-            continue
-
-        if sec.lower() in ("all", "uni") or is_admin:
-            sectors = ["UNI"] + list(ALLOWED_SECTORS)
+    for user in load_accounts().values():
+        if user["is_admin"]:
+            for r in user["rows"]:
+                if r.get("organisation"):
+                    for s in [TEST_SECTOR] + list(ALLOWED_SECTORS):
+                        triplets.add(((r.get("country") or "Europe"), s, r["organisation"]))
         else:
-            sectors = parse_sectors(sec)
-
-        for s in sectors:
-            triplets.add((country, s, org))
-
+            triplets.update(account_triplets(user))
     return sorted(triplets, key=lambda x: (x[0].lower(), x[1].lower(), x[2].lower()))
 
 
 def get_user_scope(user_dict_or_name, is_admin=False):
     """
-    Return list of (country, sector, organisation) tuples allowed for this user.
-    If is_admin is True, returns all system triplets.
+    The (country, sector, organisation) combinations an account may open. Admins: all of them.
+    Testers and affiliates: only their own rows (testers: Europe, UNI, UNI-Europe).
     """
-    all_triplets = get_all_context_triplets()
     if is_admin:
-        return all_triplets
-
-    if isinstance(user_dict_or_name, dict):
-        user = user_dict_or_name
-    else:
-        user = get_user(str(user_dict_or_name))
-
+        return get_all_context_triplets()
+    user = user_dict_or_name if isinstance(user_dict_or_name, dict) else get_user(str(user_dict_or_name or ""))
     if not user:
-        return all_triplets if is_admin else []
-
+        return []
     if user.get("is_admin"):
-        return all_triplets
-
-    # Standard user: look for their matching tuples
-    uname = user.get("user", "").strip().lower()
-    user_org = user.get("organisation", "").strip()
-    user_cnt = user.get("country", "").strip()
-    sec = user.get("sector", "").strip() or "UNI"
-
-    if sec.lower() in ("all", "uni"):
-        user_secs = {"UNI"} | set(ALLOWED_SECTORS)
-    else:
-        user_secs = set(parse_sectors(sec))
-
-    scope = []
-    # Match against all triplets that match user's org, country, and sectors
-    for c, s, o in all_triplets:
-        if user_org and o.lower() != user_org.lower():
-            continue
-        if user_cnt and c.lower() != user_cnt.lower():
-            continue
-        if s not in user_secs:
-            continue
-        scope.append((c, s, o))
-
-    if not scope and user_org and user_cnt:
-        for s in (user_secs or ALLOWED_SECTORS):
-            scope.append((user_cnt, s, user_org))
-
-    return scope
+        return get_all_context_triplets()
+    if "rows" not in user:
+        user = dict(user, rows=[user])
+    return account_triplets(user)
 
 
-def get_affiliate_user_for_context(org, country=None, sector=None):
-    """
-    Find matching affiliate user from users.csv for an organisation, country, and sector.
-    """
-    if not org or org == "None":
-        return None
-    users = load_users()
-    # 1. Match non-admin user by org, country, sector
-    for u in users:
-        if u.get("is_admin"):
-            continue
-        u_org = u.get("organisation", "").strip().lower()
-        if u_org == org.strip().lower():
-            u_cnt = u.get("country", "").strip().lower()
-            u_sec = u.get("sector", "").strip().lower()
-            u_secs = [x.lower() for x in parse_sectors(u_sec)]
-            if country and country != "None" and u_cnt == country.strip().lower():
-                if sector and sector not in ("None", "UNI") and (sector.strip().lower() in u_secs or u_sec in ("all", "uni")):
-                    return u.get("user")
-
-    # 2. Match non-admin user by org and country
-    for u in users:
-        if u.get("is_admin"):
-            continue
-        u_org = u.get("organisation", "").strip().lower()
-        if u_org == org.strip().lower():
-            u_cnt = u.get("country", "").strip().lower()
-            if country and country != "None" and u_cnt == country.strip().lower():
-                return u.get("user")
-
-    # 3. Match non-admin user by org
-    for u in users:
-        if u.get("is_admin"):
-            continue
-        u_org = u.get("organisation", "").strip().lower()
-        if u_org == org.strip().lower():
-            return u.get("user")
-
-    # 4. Any user matching org
-    for u in users:
-        u_org = u.get("organisation", "").strip().lower()
-        if u_org == org.strip().lower():
-            return u.get("user")
-
-    return org
+def _sectors_in(triplets):
+    """Sectors present in (country, sector, organisation) triplets: UNI first, then ALLOWED_SECTORS order."""
+    present = {s for (c, s, o) in triplets}
+    return ([TEST_SECTOR] if TEST_SECTOR in present else []) + [s for s in ALLOWED_SECTORS if s in present]
 
 
 def resolve_cascading_context(scope, country=None, sector=None, org=None, is_admin=False, home_org=None):
@@ -406,8 +376,12 @@ def resolve_cascading_context(scope, country=None, sector=None, org=None, is_adm
       * "None" is available as an option across Country, Sector, and Organisation.
     """
     if not scope:
-        all_trips = get_all_context_triplets()
-        scope = all_trips if all_trips else [("Europe", "Commerce", "UNI Europe")]
+        if not is_admin:
+            # Never fall back to all organisations for a non-admin: only the test sector of its own organisation
+            scope = [("Europe", TEST_SECTOR, home_org or org or "")]
+        else:
+            all_trips = get_all_context_triplets()
+            scope = all_trips if all_trips else [("Europe", "Commerce", "UNI Europe")]
 
     # 1. Resolve active organisation if specified
     active_org = None
@@ -518,13 +492,13 @@ def resolve_cascading_context(scope, country=None, sector=None, org=None, is_adm
             available_orgs = orgs_in_country_and_sector
         else:
             available_orgs = sorted(list({o for (c, s, o) in country_scope}), key=lambda x: x.lower())
-        available_sectors = [s for s in ALLOWED_SECTORS if any(c == active_country and s == item_sec for (c, item_sec, o) in country_scope)]
+        available_sectors = _sectors_in(t for t in country_scope if t[0] == active_country)
     else:
         if active_sector and active_sector not in ("None", "UNI"):
             available_orgs = sorted(list({o for (c, s, o) in scope if s == active_sector}), key=lambda x: x.lower())
         else:
             available_orgs = sorted(list({o for (c, s, o) in scope}), key=lambda x: x.lower())
-        available_sectors = list(ALLOWED_SECTORS)
+        available_sectors = list(ALLOWED_SECTORS) if is_admin else _sectors_in(scope)
 
     if not available_sectors:
         available_sectors = list(ALLOWED_SECTORS)
@@ -544,6 +518,26 @@ def resolve_cascading_context(scope, country=None, sector=None, org=None, is_adm
             available_countries.remove("Europe")
         available_countries.insert(0, "Europe")
         available_countries = [c for c in available_countries if c not in ("None", "All")]
+
+    if not is_admin:
+        # Guard: a tester or affiliate only ever gets a combination from its own rows, whatever was requested.
+        # Menus cascade: country, then organisation in that country, then sector of that organisation.
+        if (active_country, active_sector, active_org) not in scope:
+            preferences = (
+                lambda t: t[0] == active_country and t[2] == active_org,
+                lambda t: t[0] == active_country and t[1] == active_sector,
+                lambda t: t[0] == active_country,
+                lambda t: t[1] == active_sector,
+                lambda t: True,
+            )
+            for matches in preferences:
+                found = [t for t in scope if matches(t)]
+                if found:
+                    active_country, active_sector, active_org = found[0]
+                    break
+        available_countries = sorted({c for (c, s, o) in scope}, key=lambda x: x.lower())
+        available_orgs = sorted({o for (c, s, o) in scope if c == active_country}, key=lambda x: x.lower())
+        available_sectors = _sectors_in(t for t in scope if t[0] == active_country and t[2] == active_org)
 
     return {
         "active_country": active_country,

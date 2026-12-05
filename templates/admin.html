@@ -161,7 +161,10 @@
         {# Country & Assigned users #}
         <td class="left" style="color:#555;">{{ c.country or '—' }}</td>
         <td class="left" style="color:#555; font-size:0.8rem;">
-          {{ c.users|join(', ') if c.users else '—' }}
+          {# Each tester or affiliate handle opens the site as that account #}
+          {% set actable = act_as_accounts|map(attribute='user')|list %}
+          {% for u in c.users %}{% if u in actable %}<a href="{{ url_for('act_as', user=u, next=url_for('home')) }}"
+            title="Act as {{ u }}" style="color:#1a3a5c;">{{ u }}</a>{% else %}{{ u }}{% endif %}{{ ', ' if not loop.last }}{% else %}—{% endfor %}
         </td>
 
         {# Annual results progress indicator #}
