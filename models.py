@@ -13,8 +13,8 @@ import collections
 from zipfile import ZipFile
 from io import BytesIO, StringIO
 from contextlib import contextmanager
-from config import DATABASE, EXPORT_DIR, COUNTRIES_CSV, ALLOWED_SECTORS, YEARS, DEFAULT_YEAR, NOTES_MAX_WORDS
-from migrations import migrate as migrate_legacy_data
+from config import DATABASE, EXPORT_DIR, COUNTRIES_CSV, ALLOWED_SECTORS, YEARS, DEFAULT_YEAR, NOTES_MAX_WORDS, sector_label
+from auth import organisation_country
 
 
 def _get_valid_countries():
@@ -51,8 +51,6 @@ def get_db():
 def init_db():
     """Create all tables if they do not exist."""
     with get_db() as db:
-        # users live only in users.csv; drop the unused legacy table from older databases
-        db.execute("DROP TABLE IF EXISTS users")
         db.executescript("""
             CREATE TABLE IF NOT EXISTS login_attempts (
                 id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -145,9 +143,17 @@ def init_db():
                 updated_at   TEXT    NOT NULL DEFAULT (datetime('now')),
                 PRIMARY KEY (organisation, sector)
             );
+
+            -- Sectors an organisation marked as covered (1) or not covered (0); no row means covered
+            CREATE TABLE IF NOT EXISTS sector_coverage (
+                organisation TEXT    NOT NULL,
+                sector       TEXT    NOT NULL,
+                covered      INTEGER NOT NULL DEFAULT 1,
+                updated_by   TEXT    DEFAULT '',
+                updated_at   TEXT    NOT NULL DEFAULT (datetime('now')),
+                PRIMARY KEY (organisation, sector)
+            );
         """)
-        # Bring older databases up to date (renamed variables, sector split, numeric durations)
-        migrate_legacy_data(db)
 
 
 def limit_words(text, max_words):
@@ -192,6 +198,37 @@ def save_notes(organisation, sector, text, username=""):
             )
         else:
             db.execute("DELETE FROM notes WHERE organisation = ? AND sector = ?", (organisation, sector or ""))
+
+
+def get_sector_coverage(organisation):
+    """{sector: covered} for the sectors an organisation marked; sectors without a row count as covered."""
+    if not organisation:
+        return {}
+    with get_db() as db:
+        rows = db.execute("SELECT sector, covered FROM sector_coverage WHERE organisation = ?",
+                          (organisation,)).fetchall()
+    return {r["sector"]: bool(r["covered"]) for r in rows}
+
+
+def get_all_sector_coverage():
+    """{(organisation, sector): covered} for every marked combination (admin overview)."""
+    with get_db() as db:
+        rows = db.execute("SELECT organisation, sector, covered FROM sector_coverage").fetchall()
+    return {(r["organisation"], r["sector"]): bool(r["covered"]) for r in rows}
+
+
+def save_sector_coverage(organisation, sector, covered, username=""):
+    """Mark a sector of an organisation as covered or not covered."""
+    if not organisation or sector not in ALLOWED_SECTORS:
+        return
+    with get_db() as db:
+        db.execute(
+            """INSERT INTO sector_coverage (organisation, sector, covered, updated_by, updated_at)
+               VALUES (?, ?, ?, ?, datetime('now'))
+               ON CONFLICT(organisation, sector) DO UPDATE SET
+                 covered = excluded.covered, updated_by = excluded.updated_by, updated_at = excluded.updated_at""",
+            (organisation, sector, 1 if covered else 0, username or ""),
+        )
 
 
 def check_login_rate_limit(user):
@@ -246,24 +283,6 @@ def get_annual_results(organisation, years=None, sector=None):
     if isinstance(years, int):
         years = [years]
 
-    qual_words = {
-        "100%", "very high", "high", "average", "normal", "moderate", "low", "very low", "0%", "none",
-        "80-100%", "60-79%", "40-59%", "20-39%", "0-19%",
-        "strong increase", "moderate increase", "minimal increase", "no increase", "decrease",
-        "minor increase", "stable", "minor decrease", "strong decrease",
-        "many agreements / many employers", "many agreements / few employers",
-        "few agreements / many employers", "few agreements / few employers", "no agreements",
-        "many agreements/many employers", "many agreements/few employers",
-        "few agreements/many employers", "few agreements/few employers",
-        "very many agreements", "many agreements", "few agreements", "very few agreements",
-        "very common", "common", "rare", "very rare",
-        "strong inflation (+3%)", "minor inflation (+1/+3%)", "stable prices (+1/-1%)",
-        "minor deflation (-1/-3%)", "strong deflation (-3%)",
-        "strong inflation", "minor inflation", "stable prices", "minor deflation", "strong deflation",
-        "strong growth", "moderate growth", "no growth", "moderate decline", "strong decline",
-        "very unfavourable", "rather unfavourable", "neutral", "rather favourable", "very favourable",
-        "very difficult", "difficult", "favourable"
-    }
 
     with get_db() as db:
         if years:
@@ -299,12 +318,7 @@ def get_annual_results(organisation, years=None, sector=None):
         qual = r["qual_value"] or ""
         comment = r["comment"] or ""
         row_mode = r["row_mode"] or ""
-        
-        # Backward compatibility check:
-        if val in qual_words and not qual:
-            qual = val
-            val = ""
-            
+
         result[(r["variable"], r["year"])] = {
             "value": val,
             "qual_value": qual,
@@ -659,7 +673,7 @@ def org_file_prefix(org):
 def org_sector_file_prefix(org, sector=""):
     """Safe filename prefix for an organisation and sector combination."""
     safe_org = (org or "").replace(" ", "_")
-    if sector and sector.lower() != "all":
+    if sector:
         safe_sec = sector.replace(" ", "_")
         return f"{safe_org}_{safe_sec}"
     return safe_org
@@ -696,7 +710,7 @@ def export_all():
                     prefix = org_sector_file_prefix(org, sec)
                     filtered_rows = [
                         r for r in rows
-                        if r.get("organisation") == org and (not sec or r.get("sector", "") == sec or (sec and sec.lower() == "all"))
+                        if r.get("organisation") == org and (not sec or r.get("sector", "") == sec)
                     ]
                     if filtered_rows:
                         pair_path = os.path.join(EXPORT_DIR, f"{prefix}_{table}.csv")
@@ -839,6 +853,12 @@ def _extract_title(text):
     return lines[0].strip() if lines else ""
 
 
+def _sentence(text):
+    """Text cell in the PDF: starts with a capital ('entire sector' -> 'Entire sector'); the rest is kept."""
+    text = str(text or "").strip()
+    return text[:1].upper() + text[1:]
+
+
 def generate_pdf_report(organisation=None, sector=None, is_admin=False):
     """Generate a styled landscape A4 PDF report matching the Example layout with title-limited comments."""
     from reportlab.lib.pagesizes import A4, landscape
@@ -853,7 +873,12 @@ def generate_pdf_report(organisation=None, sector=None, is_admin=False):
     RawParagraph = Paragraph
 
     def Paragraph(text, style):  # noqa: N802 (shadows the reportlab class on purpose)
-        return RawParagraph(escape(str(text)), style)
+        # Every text cell starts with a capital (sentence case); the rest of the text is kept as entered
+        return RawParagraph(escape(_sentence(text)), style)
+
+    def NameParagraph(text, style):  # noqa: N802
+        # Name cells (company, agreement reference) keep the case of the input ("bpost", "de Volksbank")
+        return RawParagraph(escape(str(text).strip()), style)
 
     buf = BytesIO()
     doc = SimpleDocTemplate(
@@ -910,7 +935,10 @@ def generate_pdf_report(organisation=None, sector=None, is_admin=False):
     story = []
     
     org_label = organisation or ('All affiliates' if is_admin else 'General')
-    sec_label = sector or 'All sectors'
+    org_country = organisation_country(organisation) if organisation else ''
+    if org_country:
+        org_label = f'{org_label} ({org_country})'
+    sec_label = sector_label(sector) if sector else 'All sectors'
     now_str = datetime.datetime.now().strftime('%Y-%m-%d')
     
     story.append(Paragraph('UNI Compass — Collective bargaining report', title_style))
@@ -1001,7 +1029,7 @@ def generate_pdf_report(organisation=None, sector=None, is_admin=False):
 
                 ag_table_data.append([
                     Paragraph(str(idx), cell_center),
-                    Paragraph(r.get('company_name', '') or '—', cell_bold),
+                    NameParagraph(r.get('company_name', '') or '—', cell_bold),
                     Paragraph(r.get('level', '') or '—', cell_style),
                     Paragraph(r.get('date_of_agreement', '') or '—', cell_center),
                     Paragraph(format_duration(r.get('duration')) or '—', cell_center),
@@ -1014,7 +1042,7 @@ def generate_pdf_report(organisation=None, sector=None, is_admin=False):
         else:
             ag_table_data.append([Paragraph('—', cell_center)] + [Paragraph('No recorded agreements', cell_style)] + [Paragraph('—', cell_center)]*8)
 
-        t_ag = Table(ag_table_data, colWidths=[20, 115, 65, 55, 55, 55, 65, 60, 150, 150])
+        t_ag = Table(ag_table_data, colWidths=[20, 115, 80, 55, 55, 55, 65, 60, 142.5, 142.5])
         t_ag.setStyle(TableStyle([
             ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#1a3a5c')),
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
@@ -1058,7 +1086,7 @@ def generate_pdf_report(organisation=None, sector=None, is_admin=False):
             for idx, r in enumerate(co_rows, 1):
                 co_table_data.append([
                     Paragraph(str(idx), cell_center),
-                    Paragraph(r.get('company_name', '') or '—', cell_bold),
+                    NameParagraph(r.get('company_name', '') or '—', cell_bold),
                     Paragraph(_fmt_number(r.get('workers'), thousands=True) or '—', cell_center),
                     Paragraph(r.get('mnc', '') or '—', cell_center),
                     Paragraph(r.get('agreement', '') or '—', cell_center),
@@ -1087,7 +1115,7 @@ def generate_pdf_report(organisation=None, sector=None, is_admin=False):
     notes_text = get_notes(organisation, sector or "") if organisation else ""
     if notes_text:
         story.append(Paragraph('4. Notes', h2_style))
-        story.append(RawParagraph(escape(notes_text).replace('\n', '<br/>'), cell_style))
+        story.append(RawParagraph(escape(_sentence(notes_text)).replace('\n', '<br/>'), cell_style))
 
     doc.build(story)
     return buf.getvalue()
@@ -1283,7 +1311,7 @@ def save_survey_response(survey_id, username, organisation="", country="", secto
     elif sector in ALLOWED_SECTORS or sector == "UNI":
         clean_sector = sector
     else:
-        clean_sector = "Commerce"
+        clean_sector = ALLOWED_SECTORS[0]
 
     clean_org = "" if organisation == "None" else (organisation or "")
 
@@ -1360,7 +1388,7 @@ def get_survey_feedback_summary(survey_id="2026"):
         h_usr = str(r.get("hide_user", 0)).strip().lower() in ("1", "true") if not isinstance(r.get("hide_user"), (int, bool)) else bool(r.get("hide_user"))
 
         org = r.get("organisation", "").strip() if not h_org else ""
-        sec = r.get("sector", "").strip() if not h_sec else ""
+        sec = sector_label(r.get("sector", "").strip()) if not h_sec else ""
         cnt = r.get("country", "").strip() if not h_cnt else ""
         usr = r.get("user", "").strip() if not h_usr else ""
 

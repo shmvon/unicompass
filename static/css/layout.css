@@ -1548,3 +1548,206 @@ th .var-def::after {
   border-top: 1px solid #e2e8f0;
   margin-top: 0.25rem;
 }
+
+/* Sector box: the sector label in the style of the Notes button (panel intros, Input progress) */
+.sector-box {
+  display: inline-block;
+  font-size: 0.8rem;
+  line-height: normal;
+  color: #1a3a5c;
+  border: 1px solid #1a3a5c;
+  border-radius: 3px;
+  padding: 2px 10px;
+  background: #eef3f8;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
+.sector-box.not-covered {
+  color: #6b7280;
+  border-color: #9ca3af;
+  background: #f3f4f6;
+}
+
+.page-intro .sector-notice.not-covered {
+  color: #6b7280;
+}
+
+.page-intro .sector-notice.not-covered a {
+  color: #1a3a5c;
+  text-decoration: underline;
+}
+
+.progress-title {
+  font-weight: 600;
+  margin-bottom: 0.6rem;
+  font-size: 0.95rem;
+  color: #1a3a5c;
+}
+
+.progress-title .sector-box {
+  margin-left: 0.4rem;
+  font-weight: 600;
+}
+
+/* Sectors marked as not covered: greyed out in the sector menu and the admin overview */
+.topbar-menu a.not-covered {
+  color: #9ca3af !important;
+}
+
+.topbar-menu a.not-covered::after {
+  content: " (not covered)";
+  font-size: 0.72rem;
+}
+
+.not-covered-row td {
+  color: #9ca3af !important;
+  background: #fafafa;
+}
+
+.not-covered-tag {
+  white-space: nowrap;
+  margin-left: 4px;
+  font-size: 0.7rem;
+  background: #e5e7eb;
+  color: #6b7280;
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+
+/* Sector bar of the home page: select a sector, mark it covered or not covered */
+.sector-bar {
+  background: #fff;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  padding: 0.8rem;
+  margin-bottom: 1.1rem;
+}
+
+.sector-bar-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.sector-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 220px;
+}
+
+.sector-group-name {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #64748b;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.sector-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  padding: 0.3rem 0.4rem 0.3rem 0.6rem;
+  background: #fff;
+}
+
+/* Active sector: the same blue fill as the sector box */
+.sector-chip.active {
+  border-color: #1a3a5c;
+  background: #eef3f8;
+}
+
+.sector-chip-name {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #1a3a5c;
+  text-decoration: none;
+}
+
+.sector-chip-name:hover {
+  text-decoration: underline;
+}
+
+.sector-chip.not-covered {
+  background: #f3f4f6;
+  border-color: #e5e7eb;
+}
+
+.sector-chip.not-covered .sector-chip-name {
+  color: #9ca3af;
+}
+
+.coverage-switch {
+  display: inline-flex;
+  margin: 0;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.coverage-switch button {
+  border: 0;
+  background: #fff;
+  color: #64748b;
+  font-size: 0.72rem;
+  padding: 0.2rem 0.5rem;
+  cursor: pointer;
+}
+
+.coverage-switch button + button {
+  border-left: 1px solid #cbd5e1;
+}
+
+.coverage-switch button.on {
+  background: #16a34a;
+  color: #fff;
+  font-weight: 600;
+}
+
+.coverage-switch button[value="0"].on {
+  background: #6b7280;
+}
+
+/* Admin overview: one tab per sector group */
+.admin-sector-tabs {
+  display: flex;
+  gap: 0.25rem;
+  border-bottom: 2px solid #1a3a5c;
+  margin-bottom: 0.6rem;
+}
+
+.admin-sector-tabs a {
+  padding: 0.4rem 0.9rem;
+  border: 1px solid #cbd5e1;
+  border-bottom: 0;
+  border-radius: 4px 4px 0 0;
+  background: #f1f5f9;
+  color: #1a3a5c;
+  font-size: 0.88rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.admin-sector-tabs a.active {
+  background: #1a3a5c;
+  border-color: #1a3a5c;
+  color: #fff;
+}
+
+.admin-sector-tabs .tab-count {
+  font-weight: 400;
+  font-size: 0.75rem;
+  opacity: 0.75;
+}
+
+.filter-bar .filter-count {
+  margin-left: 0.6rem;
+  font-size: 0.8rem;
+  color: #64748b;
+}

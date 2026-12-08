@@ -99,7 +99,7 @@ def load_users():
         with open(csv_path, newline="", encoding="utf-8") as f:
             reader = csv.DictReader(f)
             for row in reader:
-                uname = (row.get("user") or row.get("username") or "").strip()
+                uname = (row.get("user") or "").strip()
                 if not uname:
                     continue
                 row["user"] = uname
@@ -244,7 +244,7 @@ def set_user_pincode(username, new_pincode):
             if reader.fieldnames:
                 fieldnames = reader.fieldnames
             for row in reader:
-                if (row.get("user") or row.get("username") or "").strip().lower() == uname:
+                if (row.get("user") or "").strip().lower() == uname:
                     row["pincode"] = str(new_pincode)
                     found = True
                 users.append(row)
@@ -289,6 +289,15 @@ def authenticate(username, pincode):
         return None
     user["sectors"] = user_sectors(user)
     return user
+
+
+def organisation_country(organisation):
+    """Country of an organisation: the country of its first row in users.csv ('' if unknown)."""
+    name = (organisation or "").strip().lower()
+    for row in load_users():
+        if row["organisation"].lower() == name:
+            return row["country"]
+    return ""
 
 
 def get_all_organisations():
@@ -381,7 +390,7 @@ def resolve_cascading_context(scope, country=None, sector=None, org=None, is_adm
             scope = [("Europe", TEST_SECTOR, home_org or org or "")]
         else:
             all_trips = get_all_context_triplets()
-            scope = all_trips if all_trips else [("Europe", "Commerce", "UNI Europe")]
+            scope = all_trips if all_trips else [("Europe", ALLOWED_SECTORS[0], "UNI Europe")]
 
     # 1. Resolve active organisation if specified
     active_org = None
@@ -512,12 +521,12 @@ def resolve_cascading_context(scope, country=None, sector=None, org=None, is_adm
         # 2. Replace All and None for sectors to UNI
         if "UNI" not in available_sectors:
             available_sectors.insert(0, "UNI")
-        available_sectors = [s for s in available_sectors if s not in ("None", "All")]
+        available_sectors = [s for s in available_sectors if s != "None"]
         # 3. Replace All and None for countries to Europe
         if "Europe" in available_countries:
             available_countries.remove("Europe")
         available_countries.insert(0, "Europe")
-        available_countries = [c for c in available_countries if c not in ("None", "All")]
+        available_countries = [c for c in available_countries if c != "None"]
 
     if not is_admin:
         # Guard: a tester or affiliate only ever gets a combination from its own rows, whatever was requested.

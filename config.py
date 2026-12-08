@@ -102,7 +102,33 @@ SECRET_KEY = _resolve_secret_key()
 ENABLE_SURVEY = os.environ.get("ENABLE_SURVEY", "true").lower() in ("1", "true", "yes")
 ENABLE_SAVE_BUTTON = os.environ.get("ENABLE_SAVE_BUTTON", "true").lower() in ("1", "true", "yes")
 LOGOS_DIR = os.environ.get("LOGOS_DIR", os.path.join(BASE_DIR, "logos"))
-ALLOWED_SECTORS = ["Commerce", "Banking", "Insurances", "ICT"]
+# Sectors: (reference in users.csv and the database, label shown on the site, sector group).
+# The reference stays plain (lower case, hyphens); only the label is shown to users.
+# Groups in alphabetical order (Commerce, Finance, ICTS); this order is used in every menu and overview.
+SUBSECTORS = [
+    ("commerce-e-commerce", "E-Commerce (Commerce)", "Commerce"),
+    ("commerce-omnichannel", "Omnichannel (Commerce)", "Commerce"),
+    ("commerce-fast-fashion", "Fast fashion (Commerce)", "Commerce"),
+    ("commerce-groceries", "Groceries (Commerce)", "Commerce"),
+    ("finance-banking", "Banking (Finance)", "Finance"),
+    ("finance-insurance", "Insurances (Finance)", "Finance"),
+    ("icts-callcenters-business-services", "Call Centers & Business Services (ICTS)", "ICTS"),
+    ("icts-tech-video", "Tech & Video (ICTS)", "ICTS"),
+    ("icts-telecom", "Telecom (ICTS)", "ICTS"),
+]
+ALLOWED_SECTORS = [ref for ref, _, _ in SUBSECTORS]
+SECTOR_LABELS = {ref: label for ref, label, _ in SUBSECTORS}
+SECTOR_GROUPS = {ref: group for ref, _, group in SUBSECTORS}
+
+
+def sector_label(sector):
+    """Label of a sector reference ('icts-telecom' -> 'Telecom (ICTS)'); other values (UNI) unchanged."""
+    return SECTOR_LABELS.get(sector, sector or "")
+
+
+def sector_short_label(sector):
+    """Label without the group in brackets ('Telecom (ICTS)' -> 'Telecom')."""
+    return sector_label(sector).rsplit(" (", 1)[0]
 # UNI: the fictional sector of UNI Europa (organisation UNI-Europe). Institutional testers work on
 # the UNI data of UNI-Europe; a tester's own organisation (OECD, ETUI, ...) is only a label.
 TEST_SECTOR = "UNI"

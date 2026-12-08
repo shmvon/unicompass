@@ -13,3 +13,17 @@
   {% endif %}
 </div>
 {% endmacro %}
+
+
+{# Sector box: the sector label in a box styled like the Notes button; greyed when not covered #}
+{% macro sector_box(sector, covered=true) %}
+<span class="sector-box{% if not covered %} not-covered{% endif %}" title="Sector you are completing">{{ sector|sector_label }}</span>
+{%- endmacro %}
+
+{# Sector line at the top of each panel intro, so users see which sector they are completing.
+   Usage: {{ sector_notice(current_sector, current_sector_covered) }} #}
+{% macro sector_notice(sector, covered) %}
+<p class="sector-notice{% if not covered %} not-covered{% endif %}">{{ sector_box(sector, covered) }}
+  {%- if not covered %} Marked as not covered by your organisation; change this on the
+  <a href="{{ url_for('home') }}">home page</a>.{% endif %}</p>
+{% endmacro %}

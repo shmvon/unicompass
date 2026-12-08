@@ -107,16 +107,35 @@
     <p><strong>Completion progress by affiliate and sector</strong></p>
   </div>
 
-  {# Year selector filter #}
-  <div class="filter-bar" style="margin-bottom:0.8rem;">
+  {# Sector group tabs (row counts in brackets) #}
+  <nav class="admin-sector-tabs" aria-label="Sector">
+    {% for g, n in groups %}
+    <a href="{{ url_for('admin', group=g, year=year_param) }}" class="{% if g == selected_group %}active{% endif %}">
+      {{ g }} <span class="tab-count">{{ n }}</span></a>
+    {% endfor %}
+  </nav>
+
+  {# Year and subsector filters #}
+  <form method="get" class="filter-bar" style="margin-bottom:0.8rem;">
+    <input type="hidden" name="group" value="{{ selected_group }}">
     <label for="year">Year:</label>
-    <select id="year" onchange="window.location.href='?year='+this.value">
+    <select id="year" name="year" onchange="this.form.submit()">
       <option value="all" {% if selected_year is none %}selected{% endif %}>All years</option>
       {% for y in years %}
       <option value="{{ y }}" {% if selected_year==y %}selected{% endif %}>{{ y }}</option>
       {% endfor %}
     </select>
-  </div>
+    {% if group_sectors %}
+    <label for="subsector">Subsector:</label>
+    <select id="subsector" name="subsector" onchange="this.form.submit()">
+      <option value="">All {{ selected_group }} subsectors</option>
+      {% for s in group_sectors %}
+      <option value="{{ s }}" {% if s == selected_subsector %}selected{% endif %}>{{ s|sector_short_label }}</option>
+      {% endfor %}
+    </select>
+    {% endif %}
+    <span class="filter-count">{{ combos|length }} rows</span>
+  </form>
 </div>
 
 {# Progress matrix table across all affiliate and sector combinations #}
@@ -140,7 +159,7 @@
     <tbody>
       {% for c in combos %}
       {% set p = c.progress %}
-      <tr>
+      <tr{% if not c.covered %} class="not-covered-row"{% endif %}>
         {# Organisation name and admin indicator #}
         <td class="left" style="font-weight:600; color:#1a3a5c;">
           {{ c.organisation }}
@@ -154,8 +173,9 @@
         <td class="left">
           <span
             style="background:#eef2f6; color:#1a3a5c; padding:2px 6px; border-radius:3px; font-size:0.8rem; font-weight:500;">
-            {{ c.sector }}
+            {{ c.sector|sector_short_label }}
           </span>
+          {% if not c.covered %}<span class="not-covered-tag">Not covered</span>{% endif %}
         </td>
 
         {# Country & Assigned users #}

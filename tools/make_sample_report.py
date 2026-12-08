@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Build the sample export offered under Assistance > Documents: the PDF report of a fictional
-organisation, filled with made-up figures (the former Example tab).
+banking union, filled with made-up figures.
 
 Writes into a temporary data folder, so the working database is never touched.
 
@@ -23,51 +23,71 @@ REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 DEFAULT_OUTPUT = os.path.join("documents", "unicompass_sample_report.pdf")
 
 ORG = "Sample union"
-SECTOR = "Commerce"
+SECTOR = "finance-banking"
 
-# Fictional annual results: variable -> {year: (value, proxy label, comment)}
+# Fictional annual results of a banking union: variable -> {year: (value, proxy label, comment)}.
+# 2027: the second step of the sector agreement and forecasts.
 ANNUAL = {
-    "bargaining_climate": {2024: ("", "neutral", ""), 2025: ("", "rather favourable", ""),
-                           2026: ("", "rather favourable", "")},
-    "collective_bargaining_coverage": {2024: ("78", "", ""), 2025: ("81", "", ""), 2026: ("83", "", "")},
-    "median_pay_increase": {2024: ("3.2", "", ""), 2025: ("4.0", "", ""), 2026: ("3.8", "", "")},
-    "lump_sum": {2024: ("500", "", ""), 2025: ("550", "", ""), 2026: ("0", "", "")},
-    "multi_employer_agreements": {2024: ("12", "", ""), 2025: ("14", "", ""), 2026: ("15", "", "")},
-    "single_employer_agreements": {2024: ("45", "", ""), 2025: ("42", "", ""), 2026: ("", "common", "")},
-    "median_monthly_wage": {2024: ("2450", "", ""), 2025: ("2550", "", ""), 2026: ("2640", "", "")},
-    "inflation_rate": {2024: ("2.8", "", ""), 2025: ("3.1", "", ""), 2026: ("2.5", "", "")},
-    "sectoral_productivity": {2024: ("1.5", "", ""), 2025: ("", "moderate growth", ""), 2026: ("1.6", "", "")},
-    "outcome_reporting": {2024: ("", "", "Wage accord\nTwo-year sector accord on wages and training."),
-                          2025: ("", "", "Pension framework\nSector pension fund extended to part-time workers."),
-                          2026: ("", "", "Sector renewal\nNew sector agreement after two strike days.")},
+    "bargaining_climate": {2024: ("", "neutral", ""), 2025: ("", "rather unfavourable", ""),
+                           2026: ("", "neutral", ""), 2027: ("", "neutral", "")},
+    "collective_bargaining_coverage": {2024: ("76", "", ""), 2025: ("75", "", ""), 2026: ("74", "", ""),
+                                       2027: ("74", "", "Estimate\nNo change expected.")},
+    "median_pay_increase": {2024: ("4.5", "", ""), 2025: ("3.1", "", ""), 2026: ("2.6", "", ""),
+                            2027: ("2.4", "", "Agreed\nSecond step of the 2026-2027 sector agreement.")},
+    "lump_sum": {2024: ("1500", "", ""), 2025: ("750", "", ""), 2026: ("0", "", ""), 2027: ("0", "", "")},
+    "multi_employer_agreements": {2024: ("2", "", ""), 2025: ("2", "", ""), 2026: ("2", "", ""),
+                                  2027: ("2", "", "")},
+    "single_employer_agreements": {2024: ("14", "", ""), 2025: ("16", "", ""), 2026: ("17", "", ""),
+                                   2027: ("", "common", "")},
+    "median_monthly_wage": {2024: ("4350", "", ""), 2025: ("4480", "", ""), 2026: ("4590", "", ""),
+                            2027: ("4700", "", "Estimate\n2026 wage plus the agreed increase.")},
+    "inflation_rate": {2024: ("2.9", "", ""), 2025: ("2.4", "", ""), 2026: ("2.1", "", ""),
+                       2027: ("2.0", "", "Forecast\nCentral bank projection.")},
+    "sectoral_productivity": {2024: ("3.1", "", ""), 2025: ("2.4", "", ""), 2026: ("", "moderate growth", ""),
+                              2027: ("", "moderate growth", "")},
+    "outcome_reporting": {
+        2024: ("", "", "Inflation premium\nOne-off premium of 1,500 euro next to a 4.5% pay increase."),
+        2025: ("", "", "Branch closures\nSocial plan for 900 jobs: voluntary departures and redeployment."),
+        2026: ("", "", "Telework and AI\nRight to two telework days and consultation on AI tools."),
+        2027: ("", "", "Pension top-up\nTalks on a higher employer pension contribution."),
+    },
 }
 
 AGREEMENTS_2026 = [
-    {"company_name": "Retail sector (national)", "level": "entire sector", "date_of_agreement": "15-03-26",
-     "duration": "2", "workers_affected": 120000, "wage_increase": 5.2, "lump_sum": 0,
-     "other_changes": "Working time\nOne extra day off per year.", "comment": ""},
-    {"company_name": "Wholesale food (regional)", "level": "multi-employer", "date_of_agreement": "01-04-26",
-     "duration": "1", "workers_affected": 18500, "wage_increase": 4.5, "lump_sum": 300,
-     "other_changes": "", "comment": "Lump sum\nOne-off payment in June."},
-    {"company_name": "Supermarket chain A", "level": "single-employer", "date_of_agreement": "20-06-26",
-     "duration": "3", "workers_affected": 9200, "wage_increase": 7.5, "lump_sum": None,
-     "other_changes": "Scheduling\nRosters published four weeks ahead.", "comment": ""},
+    {"company_name": "Banking sector CLA 2026-2027", "level": "entire sector", "date_of_agreement": "05-02-26",
+     "duration": "2", "workers_affected": 52000, "wage_increase": 5.0, "lump_sum": 0,
+     "other_changes": "Telework\nRight to two telework days per week.",
+     "comment": "Indexation\nIncludes the automatic indexation of 2.1%."},
+    {"company_name": "Savings and cooperative banks", "level": "multi-employer", "date_of_agreement": "18-03-26",
+     "duration": "2", "workers_affected": 9800, "wage_increase": 4.6, "lump_sum": 400,
+     "other_changes": "Training\nFive paid training days per year.", "comment": "Lump sum\nPaid in June 2026."},
+    {"company_name": "Northbank Group", "level": "single-employer", "date_of_agreement": "30-04-26",
+     "duration": "3", "workers_affected": 11200, "wage_increase": 7.2, "lump_sum": 600,
+     "other_changes": "Job security\nNo forced redundancies until 2029.",
+     "comment": "Restructuring\nSigned with the plan to close 60 branches."},
+    {"company_name": "Meridian Bank", "level": "single-employer", "date_of_agreement": "12-06-26",
+     "duration": "1", "workers_affected": 6400, "wage_increase": 3.0, "lump_sum": 500,
+     "other_changes": "Profit bonus\nCollective bonus capped at 500 euro.",
+     "comment": "Strike\nAgreement after a one-day strike."},
 ]
 
 COMPANIES_2026 = [
-    {"company_name": "Supermarket chain A", "workers": 9200, "mnc": "yes", "agreement": "Combination",
+    {"company_name": "Northbank Group", "workers": 11200, "mnc": "yes", "agreement": "Combination",
+     "number_of_unions": 3, "union_density": "50-74%", "worker_representation": "yes", "ewc_presence": "yes",
+     "comment": "Restructuring\nBranch closures and IT outsourcing under negotiation."},
+    {"company_name": "Meridian Bank", "workers": 6400, "mnc": "yes", "agreement": "Combination",
      "number_of_unions": 3, "union_density": "25-49%", "worker_representation": "yes", "ewc_presence": "yes",
-     "comment": ""},
-    {"company_name": "Fashion retailer B", "workers": 4100, "mnc": "yes", "agreement": "Sectoral CLA",
-     "number_of_unions": 2, "union_density": "10-24%", "worker_representation": "yes", "ewc_presence": "no",
-     "comment": ""},
-    {"company_name": "Discount store C", "workers": 2600, "mnc": "no", "agreement": "No CLA",
-     "number_of_unions": 0, "union_density": "< 10%", "worker_representation": "no", "ewc_presence": "no",
-     "comment": "Recognition\nNo union recognised so far."},
+     "comment": "Bonus\nCompany agreement on the profit bonus."},
+    {"company_name": "Hanse Savings Bank", "workers": 3100, "mnc": "no", "agreement": "Multi-employer CLA",
+     "number_of_unions": 2, "union_density": "25-49%", "worker_representation": "yes", "ewc_presence": "no",
+     "comment": "Savings banks\nCovered by the savings and cooperative banks agreement."},
+    {"company_name": "Clearpay Digital", "workers": 850, "mnc": "yes", "agreement": "No CLA",
+     "number_of_unions": 1, "union_density": "< 10%", "worker_representation": "no", "ewc_presence": "no",
+     "comment": "Recognition\nUnion seeks recognition; works council elections planned for 2027."},
 ]
 
-NOTES = ("Fictional data for illustration. The pay increases for 2026 include the automatic indexation "
-         "of 2.1% in January.")
+NOTES = ("Fictional data for illustration. Bank and agreement names are invented. Pay increases are the full "
+         "increase over the duration of each agreement, including the automatic indexation of 2.1% in January 2026.")
 
 
 def main():

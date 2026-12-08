@@ -1,7 +1,7 @@
 {% extends "layout.html" %}
 {% block title %}— Home{% endblock %}
 {% block content %}
-{% from "_macros.html" import row_actions %}
+{% from "_macros.html" import row_actions, sector_box %}
 {# Admin viewing indicator banner #}
 {% if is_admin and view_org == 'None' %}
 <p class="viewing-banner">Viewing as: <strong>Unaffiliated (Admin)</strong></p>
@@ -9,14 +9,49 @@
 <p class="viewing-banner">Viewing: <strong>{{ view_org }}</strong></p>
 {% endif %}
 
-{# Page introduction & instructions #}
+{# Page introduction #}
 <div class="page-intro">
   <p>
-    Welcome to <strong>UNI-COMPASS</strong>, an instrument to track collective bargaining in your sector
-    (<strong>{{ current_sector }}</strong>). <strong>UNI Europa</strong> will aggregate inputs annually to follow up
-    trends across Europe for its affiliated unions, and to present a structured base for discussion on collective
-    bargaining evolutions.
+    Welcome to <strong>UNI-COMPASS</strong>, an instrument to track collective bargaining in your sector(s).
+    <strong>UNI Europa</strong> will aggregate inputs annually to follow up trends across Europe for its affiliated
+    unions, and to present a structured base for discussion on collective bargaining evolutions.
   </p>
+  {% if coverage_groups %}
+  <p>Select the branches your organisation covers below and navigate to the sector you want to complete. You can also
+    select this in the top bar.</p>
+  {% endif %}
+</div>
+
+{# Sector bar: the organisation's sectors by group; select one to complete it, and mark each as covered or not.
+   Accounts without sectors of their own (testers in UNI) have no bar. #}
+{% if coverage_groups %}
+<div class="sector-bar">
+  <div class="sector-bar-groups">
+    {% for group, items in coverage_groups %}
+    <div class="sector-group">
+      <div class="sector-group-name">{{ group }}</div>
+      {% for it in items %}
+      <div class="sector-chip{% if it.sector == current_sector %} active{% endif %}{% if not it.covered %} not-covered{% endif %}">
+        <a class="sector-chip-name" href="{{ url_for('set_context', sector=it.sector, next=url_for('home')) }}"
+          title="{{ it.sector|sector_label }}">{{ it.sector|sector_short_label }}</a>
+        <form method="POST" action="{{ url_for('sector_coverage') }}" class="coverage-switch">
+          <input type="hidden" name="sector" value="{{ it.sector }}">
+          {% if is_admin and view_org and view_org != 'None' %}<input type="hidden" name="org" value="{{ view_org }}">{% endif %}
+          <button type="submit" name="covered" value="1" class="{% if it.covered %}on{% endif %}"
+            aria-pressed="{{ 'true' if it.covered else 'false' }}">Covered</button>
+          <button type="submit" name="covered" value="0" class="{% if not it.covered %}on{% endif %}"
+            aria-pressed="{{ 'false' if it.covered else 'true' }}">Not covered</button>
+        </form>
+      </div>
+      {% endfor %}
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
+{# Instructions #}
+<div class="page-intro">
   <p>
     Complete the tables for each of the three main sections: <a
       href="{{ url_for('annual_results', org=view_org) if is_admin and view_org and view_org != 'None' else url_for('annual_results') }}"
@@ -40,7 +75,7 @@
 {# Input progress card per year across sections #}
 {% if progress_years %}
 <div style="background:#fff; border:1px solid #ddd; border-radius:6px; padding:0.8rem; overflow-x:auto;">
-  <div style="font-weight:600; margin-bottom:0.6rem; font-size:0.95rem; color:#1a3a5c;">Input progress</div>
+  <div class="progress-title">Input progress {{ sector_box(current_sector, current_sector_covered) }}</div>
   <table class="data-table">
     <thead>
       <tr>

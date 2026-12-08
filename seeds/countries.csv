@@ -1,10 +1,8 @@
 country,code
 Albania,AL
-Armenia,AM
 Austria,AT
 Azerbaijan,AZ
 Bahrain,BH
-Belarus,BY
 Belgium,BE
 Bosnia and Herzegovina,BA
 Bulgaria,BG
@@ -15,6 +13,7 @@ Denmark,DK
 Estonia,EE
 Finland,FI
 France,FR
+Georgia,GE
 Germany,DE
 Greece,GR
 Hungary,HU
@@ -23,9 +22,7 @@ Ireland,IE
 Israel,IL
 Italy,IT
 Jordan,JO
-Kuwait,KW
 Latvia,LV
-Lebanon,LB
 Lithuania,LT
 Luxembourg,LU
 Malta,MT
@@ -38,7 +35,6 @@ Poland,PL
 Portugal,PT
 Romania,RO
 Russian Federation,RU
-Serbia,RS
 Slovakia,SK
 Slovenia,SI
 Spain,ES

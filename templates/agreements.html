@@ -1,7 +1,7 @@
 {% extends "layout.html" %}
 {% block title %}— Major Agreements{% endblock %}
 {% block content %}
-{% from "_macros.html" import row_actions %}
+{% from "_macros.html" import row_actions, sector_notice %}
 {# Admin viewing indicator banner #}
 {% if is_admin and view_org == 'None' %}
 <p class="viewing-banner">Viewing as: <strong>Unaffiliated (Admin)</strong></p>
@@ -11,8 +11,8 @@
 
 {# Page introduction #}
 <div class="page-intro">
-  <p>List up to ten <strong>wage agreements</strong> in your sector (<strong>{{ current_sector }}</strong>) that your
-    organisation considers <strong>important and representative</strong>, whether they are weak or strong.</p>
+  {{ sector_notice(current_sector, current_sector_covered) }}
+  <p>List up to ten <strong>wage agreements</strong> in your sector that your organisation considers <strong>important and representative</strong>, whether they are weak or strong.</p>
   <p>Record each agreement under the year in which it was signed with the full wage increase and duration in case of a
     multi-year agreement (do not annualise). Enter 0 for a zero amount and leave a cell empty when the figure is
     unknown.</p>

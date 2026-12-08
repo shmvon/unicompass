@@ -1,7 +1,7 @@
 {% extends "layout.html" %}
 {% block title %}— Annual Results{% endblock %}
 {% block content %}
-{% from "_macros.html" import row_actions %}
+{% from "_macros.html" import row_actions, sector_notice %}
 {# Admin viewing indicator banner #}
 {% if is_admin and view_org == 'None' %}
 <p class="viewing-banner">Viewing as: <strong>Unaffiliated (Admin)</strong></p>
@@ -11,8 +11,9 @@
 
 {# Page introduction & Heatmap legend #}
 <div class="page-intro">
-  <p>The annual results cover <strong>aggregate figures</strong> for your organisation and sector
-    (<strong>{{ current_sector }}</strong>), based on the <strong>median worker</strong>.</p>
+  {{ sector_notice(current_sector, current_sector_covered) }}
+  <p>The annual results cover <strong>aggregate figures</strong> for your organisation and sector, based on the
+    <strong>median worker</strong>.</p>
   <p>Enter 0 for a zero amount, such as no lump sum. Leave a cell empty when the figure is unknown. Open columns to add
     comments.</p>
   <p>

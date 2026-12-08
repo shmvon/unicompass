@@ -28,7 +28,7 @@ from auth import (
 from config import (
     SECRET_KEY, DATA_DIR, EXPORT_DIR, ENABLE_SURVEY, ENABLE_SAVE_BUTTON, LOGOS_DIR, ALLOWED_SECTORS,
     DOCUMENTS_DIR, BUNDLED_DOCUMENTS_DIR, ASSISTANCE_DOCUMENTS, SUPPORT_EMAIL, BOOKING_URL,
-    YEARS, DEFAULT_YEAR, NOTES_MAX_WORDS, TEXT_MAX_WORDS,
+    YEARS, DEFAULT_YEAR, NOTES_MAX_WORDS, TEXT_MAX_WORDS, SECTOR_GROUPS, TEST_SECTOR, sector_label, sector_short_label,
 )
 from models import (
     init_db,
@@ -46,7 +46,6 @@ from models import (
     backup_database_csv_zip,
     backup_database_xlsx,
     generate_pdf_report,
-    org_file_prefix,
     org_sector_file_prefix,
     parse_optional_number,
     parse_optional_int,
@@ -61,10 +60,17 @@ from models import (
     get_notes,
     save_notes,
     limit_words,
+    get_sector_coverage,
+    get_all_sector_coverage,
+    save_sector_coverage,
 )
 
 app = Flask(__name__)
 app.secret_key = SECRET_KEY
+# Sector references (icts-telecom) are stored; templates show their label (Telecom (ICTS))
+app.add_template_filter(sector_label, "sector_label")
+app.add_template_filter(sector_short_label, "sector_short_label")
+DEFAULT_SECTOR = ALLOWED_SECTORS[0]
 
 
 def create_app():
@@ -123,6 +129,8 @@ def inject_globals():
     login_is_admin = bool(login_account and login_account.get("is_admin")) if acting else is_admin
     current_account = get_user(current_user)
     current_account_type = account_type(current_account) or ("admin" if is_admin else "affiliate")
+    # Sectors the active organisation marked as not covered: greyed out in the menus and the panel intros
+    coverage = get_sector_coverage(resolved["active_org"]) if resolved["active_org"] not in (None, "", "None") else {}
 
     return {
         "current_user": current_user,
@@ -134,6 +142,8 @@ def inject_globals():
         "account_org": (current_account or {}).get("organisation", ""),
         "act_as_accounts": list_act_as_accounts() if login_is_admin else [],
         "current_sector": resolved["active_sector"],
+        "sector_coverage": coverage,
+        "current_sector_covered": coverage.get(resolved["active_sector"], True),
         "current_country": resolved["active_country"],
         "current_org": resolved["active_org"],
         "session_org": home_org,
@@ -495,14 +505,6 @@ def set_context():
     return redirect(next_url)
 
 
-@app.route("/set-sector")
-@login_required
-def set_sector():
-    sector = request.args.get("sector", "").strip()
-    next_url = request.args.get("next") or url_for("home")
-    return redirect(url_for("set_context", sector=sector, next=next_url))
-
-
 @app.route("/act-as")
 @login_required
 def act_as():
@@ -555,7 +557,7 @@ def home():
         org = session.get("organisation", "")
     sector = session.get("sector", "")
     if sector not in ALLOWED_SECTORS and sector != "UNI":
-        sector = "UNI" if session.get("is_admin") else "Commerce"
+        sector = "UNI" if session.get("is_admin") else DEFAULT_SECTOR
         session["sector"] = sector
     per_year = {}
     for y in years:
@@ -581,7 +583,44 @@ def home():
             "ag_filled": ag_filled,
             "co_filled": co_filled,
         }
-    return render_template("home.html", progress_years=per_year, view_org=org, notes=notes_for(org, sector))
+    return render_template("home.html", progress_years=per_year, view_org=org, notes=notes_for(org, sector),
+                           coverage_groups=coverage_groups(org))
+
+
+def org_sectors(org):
+    """Sectors (in ALLOWED_SECTORS order) of an organisation within the account's scope."""
+    if not org or org == "None":
+        return []
+    scope = get_user_scope(session.get("user"), is_admin=bool(session.get("is_admin")))
+    present = {s for (c, s, o) in scope if o == org}
+    return [s for s in ALLOWED_SECTORS if s in present]
+
+
+def coverage_groups(org):
+    """Sector bar of the home page: [(group, [{sector, covered}])] for the organisation's sectors."""
+    coverage = get_sector_coverage(org)
+    groups = []
+    for s in org_sectors(org):
+        group = SECTOR_GROUPS[s]
+        if not groups or groups[-1][0] != group:
+            groups.append((group, []))
+        groups[-1][1].append({"sector": s, "covered": coverage.get(s, True)})
+    return groups
+
+
+@app.route("/sector-coverage", methods=["POST"])
+@login_required
+def sector_coverage():
+    """Mark a sector of the active organisation as covered or not covered (sector bar of the home page)."""
+    if session.get("is_admin"):
+        org = request.form.get("org") or session.get("view_org") or session.get("organisation", "")
+    else:
+        org = session.get("organisation", "")
+    sector = request.form.get("sector", "").strip()
+    if sector not in org_sectors(org):
+        abort(403)
+    save_sector_coverage(org, sector, request.form.get("covered") == "1", username=session.get("user", ""))
+    return redirect(url_for("home"))
 
 
 @app.route("/notes", methods=["POST"])
@@ -616,6 +655,19 @@ def admin():
             selected_year = DEFAULT_YEAR if DEFAULT_YEAR in years else years[-1]
 
     combos = get_all_org_sector_combinations()
+    # One tab per sector group (ICTS, Finance, Commerce, then UNI); within a group, filter by subsector.
+    # Query names group and subsector: "sector" would also switch the admin's active sector.
+    groups = list(dict.fromkeys(SECTOR_GROUPS.values())) + [TEST_SECTOR]
+    group_of = lambda s: SECTOR_GROUPS.get(s, TEST_SECTOR)  # noqa: E731
+    selected_group = request.args.get("group") if request.args.get("group") in groups else groups[0]
+    group_sectors = [s for s in ALLOWED_SECTORS if SECTOR_GROUPS[s] == selected_group]
+    selected_subsector = request.args.get("subsector", "")
+    if selected_subsector not in group_sectors:
+        selected_subsector = ""
+    group_counts = [(g, sum(1 for c in combos if group_of(c["sector"]) == g)) for g in groups]
+    combos = [c for c in combos if group_of(c["sector"]) == selected_group
+              and (not selected_subsector or c["sector"] == selected_subsector)]
+    coverage = get_all_sector_coverage()
     progress_map = compute_all_progress_batch(combos, years, selected_year=selected_year)
 
     rows_data = []
@@ -634,6 +686,7 @@ def admin():
             "country": c.get("country", ""),
             "users": c.get("users", []),
             "is_admin": c.get("is_admin", False),
+            "covered": coverage.get((org, sec), True),
             "progress": p,
         })
 
@@ -642,6 +695,11 @@ def admin():
         combos=rows_data,
         years=years,
         selected_year=selected_year,
+        year_param=selected_year if selected_year else "all",
+        groups=group_counts,
+        selected_group=selected_group,
+        group_sectors=group_sectors,
+        selected_subsector=selected_subsector,
     )
 
 
@@ -723,7 +781,7 @@ def annual_results():
         org = session.get("organisation", "") or "HIVA KU Leuven"
     sector = session.get("sector", "")
     if sector not in ALLOWED_SECTORS and sector != "UNI":
-        sector = "Commerce"
+        sector = DEFAULT_SECTOR
         session["sector"] = sector
     years = current_years()
     orgs = get_all_orgs_csv() if session.get("is_admin") else None
@@ -825,7 +883,7 @@ def agreements():
         org = session.get("organisation", "") or "HIVA KU Leuven"
     sector = session.get("sector", "")
     if sector not in ALLOWED_SECTORS and sector != "UNI":
-        sector = "Commerce"
+        sector = DEFAULT_SECTOR
         session["sector"] = sector
     years = current_years()
     default_year = DEFAULT_YEAR if DEFAULT_YEAR in years else years[-1]
@@ -884,7 +942,7 @@ def companies():
         org = session.get("organisation", "") or "HIVA KU Leuven"
     sector = session.get("sector", "")
     if sector not in ALLOWED_SECTORS and sector != "UNI":
-        sector = "Commerce"
+        sector = DEFAULT_SECTOR
         session["sector"] = sector
     years = current_years()
     default_year = DEFAULT_YEAR if DEFAULT_YEAR in years else years[-1]
@@ -937,19 +995,18 @@ def export():
             session["sector"] = request.args.get("sector").strip()
     sector = (session.get("sector") or "").strip()
     if sector not in ALLOWED_SECTORS and sector != "UNI":
-        sector = "UNI" if session.get("is_admin") else "Commerce"
+        sector = "UNI" if session.get("is_admin") else DEFAULT_SECTOR
         session["sector"] = sector
     is_adm = session.get("is_admin", False)
 
     affiliate_files = []
     prefix = org_sector_file_prefix(org, sector) + "_"
-    fallback_prefix = org_file_prefix(org) + "_"
     for fname in sorted(os.listdir(EXPORT_DIR), reverse=True):
         if not (fname.endswith(".csv") or fname.endswith(".xlsx")):
             continue
         if fname in ("unicompass.xlsx", "unicompass_report.pdf", "annual_results.csv", "agreements.csv", "companies.csv", "notes.csv", "survey_responses.csv"):
             continue
-        if fname.startswith(prefix) or (sector and sector.lower() == "all" and fname.startswith(fallback_prefix)):
+        if fname.startswith(prefix):
             fpath = os.path.join(EXPORT_DIR, fname)
             if os.path.isfile(fpath):
                 affiliate_files.append({"name": fname, "size": f"{os.path.getsize(fpath) / 1024:.1f} KB"})
@@ -974,8 +1031,7 @@ def export_download(filename):
     sector = (session.get("sector") or "").strip()
     if not session.get("is_admin"):
         prefix = org_sector_file_prefix(org, sector) + "_"
-        fallback_prefix = org_file_prefix(org) + "_"
-        if not (safe_name.startswith(prefix) or (sector and sector.lower() == "all" and safe_name.startswith(fallback_prefix))):
+        if not safe_name.startswith(prefix):
             abort(403)
     return send_from_directory(EXPORT_DIR, safe_name, as_attachment=True)
 
@@ -1047,9 +1103,9 @@ def survey():
         # Survey answers carry the account's own organisation (for testers not UNI-Europe)
         target_org = (user_info or {}).get("organisation", "") if account_type(user_info) == "tester" \
             else session.get("organisation", "")
-        target_sector = session.get("sector", "Commerce")
+        target_sector = session.get("sector", DEFAULT_SECTOR)
         if target_sector not in ALLOWED_SECTORS and target_sector != "UNI":
-            target_sector = "Commerce"
+            target_sector = DEFAULT_SECTOR
             session["sector"] = target_sector
         target_country = session.get("country") or (user_info.get("country") if user_info else "")
         target_user = current_user
@@ -1059,33 +1115,11 @@ def survey():
         q2 = request.form.get("q2_rating")
         q3 = request.form.get("q3_rating")
         q4 = limit_words(request.form.get("q4_text", ""), TEXT_MAX_WORDS)
-        if "show_org" in request.form:
-            hide_org = 0 if request.form.get("show_org") in ("1", "true", "on", "yes") else 1
-        elif "hide_org" in request.form:
-            hide_org = 1 if request.form.get("hide_org") in ("1", "true", "on", "yes") else 0
-        else:
-            hide_org = 1
-
-        if "show_sector" in request.form:
-            hide_sector = 0 if request.form.get("show_sector") in ("1", "true", "on", "yes") else 1
-        elif "hide_sector" in request.form:
-            hide_sector = 1 if request.form.get("hide_sector") in ("1", "true", "on", "yes") else 0
-        else:
-            hide_sector = 1
-
-        if "show_country" in request.form:
-            hide_country = 0 if request.form.get("show_country") in ("1", "true", "on", "yes") else 1
-        elif "hide_country" in request.form:
-            hide_country = 1 if request.form.get("hide_country") in ("1", "true", "on", "yes") else 0
-        else:
-            hide_country = 1
-
-        if "show_user" in request.form:
-            hide_user = 0 if request.form.get("show_user") in ("1", "true", "on", "yes") else 1
-        elif "hide_user" in request.form:
-            hide_user = 1 if request.form.get("hide_user") in ("1", "true", "on", "yes") else 0
-        else:
-            hide_user = 1
+        # Privacy boxes: a field is hidden unless its show_* box is ticked
+        hide_org = 0 if request.form.get("show_org") in ("1", "true", "on", "yes") else 1
+        hide_sector = 0 if request.form.get("show_sector") in ("1", "true", "on", "yes") else 1
+        hide_country = 0 if request.form.get("show_country") in ("1", "true", "on", "yes") else 1
+        hide_user = 0 if request.form.get("show_user") in ("1", "true", "on", "yes") else 1
 
         # An autosave without any answer (e.g. only a privacy box ticked) must not create an empty response
         has_answers = any([q1, q2, q3, q4]) or get_user_survey_response(survey_id, target_user)

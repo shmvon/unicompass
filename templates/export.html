@@ -1,6 +1,7 @@
 {% extends "layout.html" %}
 {% block title %}— Export{% endblock %}
 {% block content %}
+{% from "_macros.html" import sector_notice %}
 {# Admin viewing indicator banner #}
 {% if is_admin and view_org == 'None' %}
 <p class="viewing-banner">Viewing as: <strong>Unaffiliated (Admin)</strong></p>
@@ -10,7 +11,8 @@
 
 {# Page introduction #}
 <div class="page-intro">
-  <p>Download data for your sector (<strong>{{ current_sector }}</strong>) as CSV (per table) or XLSX (combined
+  {{ sector_notice(current_sector, current_sector_covered) }}
+  <p>Download data for your sector as CSV (per table) or XLSX (combined
     workbook). Files are automatically generated and kept up to date. You can also generate and download a
     comprehensive PDF report below.</p>
 </div>

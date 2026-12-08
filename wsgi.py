@@ -10,7 +10,7 @@ Purpose of this file:
 
 2. Application Lifecycle & Database Setup:
    Calling `create_app()` initializes the Flask application and ensures the SQLite
-   database tables and migrations are initialized before handling any requests.
+   database tables are created before handling any requests.
 
 How to run:
 -----------

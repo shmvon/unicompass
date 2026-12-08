@@ -28,7 +28,7 @@
       <!-- Mobile Context Toggle Button -->
       <button type="button" class="mobile-topbar-toggle" id="mobileContextToggle" onclick="toggleMobileContext(event)"
         aria-label="Toggle user and context settings" aria-expanded="false">
-        <span class="mobile-context-chip">{{ account_org if account_type == 'tester' else (view_org or current_sector or 'Context') }}</span>
+        <span class="mobile-context-chip">{{ account_org if account_type == 'tester' else (view_org or (current_sector|sector_label) or 'Context') }}</span>
         <span class="mobile-toggle-caret">▾</span>
       </button>
 
@@ -41,21 +41,23 @@
             <button type="button" class="topbar-btn topbar-sector" onclick="toggleTopbarDropdown('sectorMenu', event)"
               title="Change sector">
               <span class="topbar-label"></span>
-              <span class="topbar-val">{{ current_sector }}</span>
+              <span class="topbar-val">{{ current_sector|sector_label }}</span>
               <span class="caret">▾</span>
             </button>
             <div class="topbar-menu" id="sectorMenu">
               <div class="topbar-menu-header">Select sector</div>
               {% for s in available_sectors %}
+              {# Sectors the organisation marked as not covered are greyed out (still selectable) #}
               <a href="{{ url_for('set_context', sector=s, next=request.path) }}"
-                class="{% if s == current_sector %}active{% endif %}">{{ s }}</a>
+                class="{% if s == current_sector %}active{% endif %}{% if not sector_coverage.get(s, true) %} not-covered{% endif %}"
+                {% if not sector_coverage.get(s, true) %}title="Not covered"{% endif %}>{{ s|sector_label }}</a>
               {% endfor %}
             </div>
           </div>
           {% else %}
           <div class="topbar-pill topbar-sector" title="Sector">
             <span class="topbar-label"></span>
-            <span class="topbar-val">{{ current_sector }}</span>
+            <span class="topbar-val">{{ current_sector|sector_label }}</span>
           </div>
           {% endif %}
 

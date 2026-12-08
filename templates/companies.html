@@ -1,7 +1,7 @@
 {% extends "layout.html" %}
 {% block title %}— Major Companies{% endblock %}
 {% block content %}
-{% from "_macros.html" import row_actions %}
+{% from "_macros.html" import row_actions, sector_notice %}
 {# Admin viewing indicator banner #}
 {% if is_admin and view_org == 'None' %}
 <p class="viewing-banner">Viewing as: <strong>Unaffiliated (Admin)</strong></p>
@@ -11,8 +11,8 @@
 
 {# Page introduction #}
 <div class="page-intro">
-  <p>Enter data from the <strong>largest companies</strong> within the sector (<strong>{{ current_sector }}</strong>),
-    regardless of agreements or union presence. Entries will be automatically sorted by the number of workers.</p>
+  {{ sector_notice(current_sector, current_sector_covered) }}
+  <p>Enter data from the <strong>largest companies</strong> within the sector, regardless of agreements or union presence. Entries will be automatically sorted by the number of workers.</p>
 </div>
 
 {# Major companies entry form #}

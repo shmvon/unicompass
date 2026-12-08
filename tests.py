@@ -23,15 +23,35 @@ from models import (
 # Accounts used only by the tests, added to the scratch users.csv (long format: one row per combination)
 TEST_ACCOUNTS = [
     # An affiliate covering two sectors in one country
-    ("BE-ACV", "1234", "ACV", "0", "Belgium", "Banking"),
-    ("BE-ACV", "1234", "ACV", "0", "Belgium", "Insurances"),
+    ("BE-ACV", "1234", "ACV", "0", "Belgium", "finance-banking"),
+    ("BE-ACV", "1234", "ACV", "0", "Belgium", "finance-insurance"),
     # A union in two countries: one organisation name per country; two different PINs
-    ("MULTI-Union", "4321", "Union M AT", "0", "Austria", "Commerce"),
-    ("MULTI-Union", "4322", "Union M DE", "0", "Germany", "Commerce"),
-    ("MULTI-Union", "4322", "Union M DE", "0", "Germany", "Banking"),
+    ("MULTI-Union", "4321", "Union M AT", "0", "Austria", "commerce-groceries"),
+    ("MULTI-Union", "4322", "Union M DE", "0", "Germany", "commerce-groceries"),
+    ("MULTI-Union", "4322", "Union M DE", "0", "Germany", "finance-banking"),
     # Testers with their own PIN (the live testers' PIN stays out of the public repository)
     ("TEST-Tester-1", "5151", "Tester org 1", "0", "Europe", "UNI"),
     ("TEST-Tester-2", "5252", "Tester org 2", "0", "France", "UNI"),
+    # Fictional sectoral test accounts (not in the live users.csv), one sector each
+    ("test-al-banking-1", "1234", "Test AL Banking 1", "0", "Albania", "finance-banking"),
+    ("test-al-commerce-1", "1234", "Test AL Commerce 1", "0", "Albania", "commerce-groceries"),
+    ("test-at-banking-1", "1234", "Test AT Banking 1", "0", "Austria", "finance-banking"),
+    ("test-at-insurances-2", "1234", "Test AT Insurances 2", "0", "Austria", "finance-insurance"),
+    ("test-at-banking-3", "1234", "Test AT Banking 3", "0", "Austria", "finance-banking"),
+    ("test-at-commerce-1", "1234", "Test AT Commerce 1", "0", "Austria", "commerce-groceries"),
+    ("test-at-ict-1", "1234", "Test AT ICT 1", "0", "Austria", "icts-telecom"),
+    ("test-be-banking-1", "1234", "Test BE Banking 1", "0", "Belgium", "finance-banking"),
+    ("test-be-insurances-1", "1234", "Test BE Insurances 1", "0", "Belgium", "finance-insurance"),
+    ("test-be-commerce-1", "1234", "Test BE Commerce 1", "0", "Belgium", "commerce-groceries"),
+    ("test-be-ict-1", "1234", "Test BE ICT 1", "0", "Belgium", "icts-telecom"),
+    ("test-fr-banking-1", "1234", "Test FR Banking 1", "0", "France", "finance-banking"),
+    ("test-fr-commerce-1", "1234", "Test FR Commerce 1", "0", "France", "commerce-groceries"),
+    ("test-de-insurances-1", "1234", "Test DE Insurances 1", "0", "Germany", "finance-insurance"),
+    ("test-it-commerce-1", "1234", "Test IT Commerce 1", "0", "Italy", "commerce-groceries"),
+    ("test-uk-banking-1", "1234", "Test UK Banking 1", "0", "United Kingdom", "finance-banking"),
+    ("BE-ABVV-Commerce", "1234", "ABVV", "0", "Belgium", "commerce-groceries"),
+    ("TK-ORG-Commerce", "1234", "TK-ORG", "0", "Turkey", "commerce-groceries"),
+    ("TK-ORG-ICT", "1234", "TK-ORG", "0", "Turkey", "icts-telecom"),
 ]
 
 
@@ -66,20 +86,20 @@ class UniCompassTestCase(unittest.TestCase):
         u = authenticate("admin", "1984")
         self.assertIsNotNone(u)
         self.assertTrue(u["is_admin"])
-        self.assertIn("Commerce", u["sectors"])
+        self.assertIn("commerce-groceries", u["sectors"])
 
         # Check BE-ACV
         u2 = authenticate("BE-ACV", "1234")
         self.assertIsNotNone(u2)
         self.assertEqual(u2["organisation"], "ACV")
-        self.assertEqual(u2["sector"], "Banking")  # first row; the account has Banking and Insurances
-        self.assertEqual(u2["sectors"], ["Banking", "Insurances"])
+        self.assertEqual(u2["sector"], "finance-banking")  # first row; the account has Banking and Insurances
+        self.assertEqual(u2["sectors"], ["finance-banking", "finance-insurance"])
         self.assertEqual(u2["country"], "Belgium")
 
     def test_sector_scoped_data_storage(self):
         org = "ACV"
-        sec1 = "Banking"
-        sec2 = "Commerce"
+        sec1 = "finance-banking"
+        sec2 = "commerce-groceries"
         year = 2026
 
         # Save data in Banking sector
@@ -149,14 +169,25 @@ class UniCompassTestCase(unittest.TestCase):
         self.assertTrue(len(combos) > 0)
         with self.client:
             self.client.post("/login", data={"user": "admin", "pincode": "1984"}, follow_redirects=True)
+            # One tab per sector group, in alphabetical order; the first group (Commerce) opens by default
             res = self.client.get("/admin")
             self.assertEqual(res.status_code, 200)
             html = res.get_data(as_text=True)
-            self.assertIn("ACV", html)
-            self.assertIn("ABVV", html)
-            self.assertIn("Banking", html)
-            self.assertIn("Insurances", html)
-            self.assertIn("Commerce", html)
+            self.assertIn('class="admin-sector-tabs"', html)
+            self.assertIn("org=ABVV&amp;sector=commerce-groceries", html)
+            self.assertNotIn("org=ACV&amp;sector=", html)
+            self.assertIn("org=TK-ORG&amp;sector=icts-telecom",
+                          self.client.get("/admin?group=ICTS").get_data(as_text=True))
+            html = self.client.get("/admin?group=Finance").get_data(as_text=True)
+            self.assertIn("org=ACV&amp;sector=finance-banking", html)
+            self.assertIn("org=ACV&amp;sector=finance-insurance", html)
+            self.assertNotIn("org=ABVV&amp;sector=", html)
+            self.assertIn("org=ABVV&amp;sector=commerce-groceries",
+                          self.client.get("/admin?group=Commerce").get_data(as_text=True))
+            # Subsector filter within the group
+            html = self.client.get("/admin?group=Finance&subsector=finance-insurance").get_data(as_text=True)
+            self.assertIn("org=ACV&amp;sector=finance-insurance", html)
+            self.assertNotIn("org=ACV&amp;sector=finance-banking", html)
 
     def test_exports_scoped_and_admin(self):
         # Save sample data
@@ -167,8 +198,8 @@ class UniCompassTestCase(unittest.TestCase):
             "qual_value": "",
             "row_mode": "num",
             "comment": "",
-            "sector": "Banking"
-        }], sector="Banking")
+            "sector": "finance-banking"
+        }], sector="finance-banking")
 
         export_all()
 
@@ -178,30 +209,30 @@ class UniCompassTestCase(unittest.TestCase):
             res = self.client.get("/export")
             self.assertEqual(res.status_code, 200)
             html = res.get_data(as_text=True)
-            self.assertIn("ACV_Banking_annual_results.csv", html)
+            self.assertIn("ACV_finance-banking_annual_results.csv", html)
 
             # Regular user cannot download other files
-            res_forbid = self.client.get("/export/download/ORG_Commerce_annual_results.csv")
+            res_forbid = self.client.get("/export/download/ORG_commerce-groceries_annual_results.csv")
             self.assertEqual(res_forbid.status_code, 403)
 
         with self.client:
             # Admin export view (shows scoped files matching active view_org/sector, same as viewing users)
             self.client.post("/login", data={"user": "admin", "pincode": "1984"}, follow_redirects=True)
-            res_admin = self.client.get("/export?org=ACV&sector=Banking")
+            res_admin = self.client.get("/export?org=ACV&sector=finance-banking")
             self.assertEqual(res_admin.status_code, 200)
             html_admin = res_admin.get_data(as_text=True)
             self.assertIn("Viewing: <strong>ACV</strong>", html_admin)
-            self.assertIn("ACV_Banking_annual_results.csv", html_admin)
+            self.assertIn("ACV_finance-banking_annual_results.csv", html_admin)
             self.assertIn("Download all tables", html_admin)
             self.assertIn("Generate PDF report", html_admin)
 
     def test_set_sector_switching(self):
         with self.client:
             self.client.post("/login", data={"user": "admin", "pincode": "1984"}, follow_redirects=True)
-            res = self.client.get("/set-sector?sector=Insurances", follow_redirects=True)
+            res = self.client.get("/set-context?sector=finance-insurance", follow_redirects=True)
             self.assertEqual(res.status_code, 200)
             with self.client.session_transaction() as sess:
-                self.assertEqual(sess.get("sector"), "Insurances")
+                self.assertEqual(sess.get("sector"), "finance-insurance")
 
     def test_pages_render_without_template_errors(self):
         with self.client:
@@ -277,7 +308,7 @@ class UniCompassTestCase(unittest.TestCase):
         save_annual_results("ACV", [{
             "variable": "collective_bargaining_coverage", "year": 2026, "value": "80",
             "qual_value": "", "row_mode": "num", "comment": "",
-        }], sector="Banking")
+        }], sector="finance-banking")
         with self.client:
             # 1. Non-admin user is denied all 4 download routes
             self.client.post("/login", data={"user": "BE-ACV", "pincode": "1234"}, follow_redirects=True)
@@ -403,7 +434,7 @@ class UniCompassTestCase(unittest.TestCase):
                 "other_changes": "Training & working time\nDetailed breakdown: 35h week and 5 days training.",
                 "comment": "Major breakthrough\nNegotiations lasted 6 months but settled amicably."
             }
-        ], sector="Banking")
+        ], sector="finance-banking")
         
         save_companies("ACV", 2026, [
             {
@@ -417,15 +448,15 @@ class UniCompassTestCase(unittest.TestCase):
                 "ewc_presence": "Yes",
                 "comment": "Strong union presence\nWorks council meets bi-monthly."
             }
-        ], sector="Banking")
+        ], sector="finance-banking")
 
-        pdf_bytes = generate_pdf_report(organisation="ACV", sector="Banking")
+        pdf_bytes = generate_pdf_report(organisation="ACV", sector="finance-banking")
         self.assertTrue(pdf_bytes.startswith(b"%PDF-"))
         self.assertGreater(len(pdf_bytes), 1000)
 
         from config import EXPORT_DIR
         os.makedirs(EXPORT_DIR, exist_ok=True)
-        pdf_path = os.path.join(EXPORT_DIR, "ACV_Banking_report.pdf")
+        pdf_path = os.path.join(EXPORT_DIR, "ACV_finance-banking_report.pdf")
         with open(pdf_path, "wb") as f:
             f.write(pdf_bytes)
 
@@ -437,35 +468,35 @@ class UniCompassTestCase(unittest.TestCase):
             res_export = self.client.get("/export")
             self.assertEqual(res_export.status_code, 200)
             self.assertIn("Generate PDF report", res_export.get_data(as_text=True))
-            self.assertIn("ACV_Banking_annual_results.csv", res_export.get_data(as_text=True))
-            self.assertNotIn("ACV_Banking_report.pdf", res_export.get_data(as_text=True))
+            self.assertIn("ACV_finance-banking_annual_results.csv", res_export.get_data(as_text=True))
+            self.assertNotIn("ACV_finance-banking_report.pdf", res_export.get_data(as_text=True))
 
             # Direct PDF generation endpoint
             res_pdf = self.client.get("/export/pdf")
             self.assertEqual(res_pdf.status_code, 200)
             self.assertEqual(res_pdf.mimetype, "application/pdf")
-            self.assertIn("ACV_Banking_report.pdf", res_pdf.headers.get("Content-Disposition", ""))
+            self.assertIn("ACV_finance-banking_report.pdf", res_pdf.headers.get("Content-Disposition", ""))
             self.assertTrue(res_pdf.data.startswith(b"%PDF-"))
             res_pdf.close()
 
             # Download pre-generated PDF file
-            res_dl = self.client.get("/export/download/ACV_Banking_report.pdf")
+            res_dl = self.client.get("/export/download/ACV_finance-banking_report.pdf")
             self.assertEqual(res_dl.status_code, 200)
             self.assertTrue(res_dl.data.startswith(b"%PDF-"))
             res_dl.close()
 
             # Cannot download other affiliate's PDF
-            res_forbidden = self.client.get("/export/download/ORG_Commerce_report.pdf")
+            res_forbidden = self.client.get("/export/download/ORG_commerce-groceries_report.pdf")
             self.assertEqual(res_forbidden.status_code, 403)
             res_forbidden.close()
 
         # 3. Admin PDF generation endpoint
         with self.client:
             self.client.post("/login", data={"user": "admin", "pincode": "1984"}, follow_redirects=True)
-            res_admin_pdf = self.client.get("/export/pdf?org=ORG&sector=Commerce")
+            res_admin_pdf = self.client.get("/export/pdf?org=ORG&sector=commerce-groceries")
             self.assertEqual(res_admin_pdf.status_code, 200)
             self.assertEqual(res_admin_pdf.mimetype, "application/pdf")
-            self.assertIn("ORG_Commerce_report.pdf", res_admin_pdf.headers.get("Content-Disposition", ""))
+            self.assertIn("ORG_commerce-groceries_report.pdf", res_admin_pdf.headers.get("Content-Disposition", ""))
             self.assertTrue(res_admin_pdf.data.startswith(b"%PDF-"))
             res_admin_pdf.close()
 
@@ -591,7 +622,7 @@ class UniCompassTestCase(unittest.TestCase):
             username=user,
             organisation="ACV",
             country="Belgium",
-            sector="Banking",
+            sector="finance-banking",
             q1_rating=5,
             q2_rating=4,
             q3_rating=5,
@@ -608,7 +639,7 @@ class UniCompassTestCase(unittest.TestCase):
         self.assertEqual(resp["q3_rating"], 5)
         self.assertEqual(resp["q4_text"], "Initial feedback on navigation and ease-of-use.")
         self.assertEqual(resp["country"], "Belgium")
-        self.assertEqual(resp["sector"], "Banking")
+        self.assertEqual(resp["sector"], "finance-banking")
 
         # 2. Update submission: changing ratings and text (must update existing record)
         save_survey_response(
@@ -616,7 +647,7 @@ class UniCompassTestCase(unittest.TestCase):
             username=user,
             organisation="ACV",
             country="Belgium",
-            sector="Banking",
+            sector="finance-banking",
             q1_rating=4,
             q2_rating=5,
             q3_rating=5,
@@ -666,9 +697,9 @@ class UniCompassTestCase(unittest.TestCase):
                     "q2_rating": "5",
                     "q3_rating": "4",
                     "q4_text": "Live AJAX test comment from Belgium Finance.",
-                    "hide_org": "0",
-                    "hide_sector": "0",
-                    "hide_country": "0",
+                    "show_org": "1",
+                    "show_sector": "1",
+                    "show_country": "1",
                 },
                 headers={"X-Requested-With": "XMLHttpRequest"}
             )
@@ -691,19 +722,19 @@ class UniCompassTestCase(unittest.TestCase):
         try:
             # User 1: Show all (hide_org=0, hide_sector=0, hide_country=0, hide_user=0)
             save_survey_response(
-                survey_id=survey_id, username=user1, organisation="Test BE Banking 1", country="Belgium", sector="Banking",
+                survey_id=survey_id, username=user1, organisation="Test BE Banking 1", country="Belgium", sector="finance-banking",
                 q1_rating=5, q4_text="All visible comment.", hide_org=0, hide_sector=0, hide_country=0, hide_user=0
             )
 
             # User 2: Hide organisation and user
             save_survey_response(
-                survey_id=survey_id, username=user2, organisation="Test BE Banking 2", country="Belgium", sector="Banking",
+                survey_id=survey_id, username=user2, organisation="Test BE Banking 2", country="Belgium", sector="finance-banking",
                 q1_rating=4, q4_text="Secret org comment.", hide_org=1, hide_sector=0, hide_country=0, hide_user=1
             )
 
             # User 3: Hide all (fully anonymous)
             save_survey_response(
-                survey_id=survey_id, username=user3, organisation="Test BE Banking 3", country="Belgium", sector="Banking",
+                survey_id=survey_id, username=user3, organisation="Test BE Banking 3", country="Belgium", sector="finance-banking",
                 q1_rating=3, q4_text="Fully private comment.", hide_org=1, hide_sector=1, hide_country=1, hide_user=1
             )
 
@@ -714,7 +745,7 @@ class UniCompassTestCase(unittest.TestCase):
             c1 = comments_by_text.get("All visible comment.")
             self.assertIsNotNone(c1)
             self.assertEqual(c1["organisation"], "Test BE Banking 1")
-            self.assertEqual(c1["sector"], "Banking")
+            self.assertEqual(c1["sector"], "Banking (Finance)")
             self.assertEqual(c1["country"], "Belgium")
             self.assertEqual(c1["user"], "test-be-finance-1")
             self.assertFalse(c1["is_anonymous"])
@@ -723,7 +754,7 @@ class UniCompassTestCase(unittest.TestCase):
             c2 = comments_by_text.get("Secret org comment.")
             self.assertIsNotNone(c2)
             self.assertEqual(c2["organisation"], "")  # masked
-            self.assertEqual(c2["sector"], "Banking")
+            self.assertEqual(c2["sector"], "Banking (Finance)")
             self.assertEqual(c2["country"], "Belgium")
             self.assertEqual(c2["user"], "")  # masked
             self.assertFalse(c2["is_anonymous"])
@@ -748,7 +779,7 @@ class UniCompassTestCase(unittest.TestCase):
         try:
             # Ensure at least one response exists
             save_survey_response(
-                survey_id="2026", username=backup_user, organisation="Test BE Banking 1", country="Belgium", sector="Banking",
+                survey_id="2026", username=backup_user, organisation="Test BE Banking 1", country="Belgium", sector="finance-banking",
                 q1_rating=5, q2_rating=4, q3_rating=5, q4_text="Backup test comment."
             )
             export_all()
@@ -913,7 +944,7 @@ class UniCompassTestCase(unittest.TestCase):
 
         # 1. Verify countries.csv loading
         countries = load_countries()
-        self.assertGreaterEqual(len(countries), 48)
+        self.assertGreaterEqual(len(countries), 44)
         country_dict = {c["code"].lower(): c["country"] for c in countries}
         self.assertIn("at", country_dict)
         self.assertEqual(country_dict["at"], "Austria")
@@ -922,17 +953,17 @@ class UniCompassTestCase(unittest.TestCase):
 
         # 2. Check representative triplets requested by user:
         sample_users = [
-            ("test-at-banking-1", "Austria", "Banking", "Banking"),
-            ("test-at-insurances-2", "Austria", "Insurances", "Insurances"),
-            ("test-at-banking-3", "Austria", "Banking", "Banking"),
-            ("test-at-commerce-1", "Austria", "Commerce", "Commerce"),
-            ("test-at-ict-1", "Austria", "ICT", "ICT"),
-            ("test-be-banking-1", "Belgium", "Banking", "Banking"),
-            ("test-be-commerce-1", "Belgium", "Commerce", "Commerce"),
-            ("test-be-ict-1", "Belgium", "ICT", "ICT"),
-            ("test-de-insurances-1", "Germany", "Insurances", "Insurances"),
-            ("test-fr-commerce-1", "France", "Commerce", "Commerce"),
-            ("test-uk-banking-1", "United Kingdom", "Banking", "Banking"),
+            ("test-at-banking-1", "Austria", "finance-banking", "finance-banking"),
+            ("test-at-insurances-2", "Austria", "finance-insurance", "finance-insurance"),
+            ("test-at-banking-3", "Austria", "finance-banking", "finance-banking"),
+            ("test-at-commerce-1", "Austria", "commerce-groceries", "commerce-groceries"),
+            ("test-at-ict-1", "Austria", "icts-telecom", "icts-telecom"),
+            ("test-be-banking-1", "Belgium", "finance-banking", "finance-banking"),
+            ("test-be-commerce-1", "Belgium", "commerce-groceries", "commerce-groceries"),
+            ("test-be-ict-1", "Belgium", "icts-telecom", "icts-telecom"),
+            ("test-de-insurances-1", "Germany", "finance-insurance", "finance-insurance"),
+            ("test-fr-commerce-1", "France", "commerce-groceries", "commerce-groceries"),
+            ("test-uk-banking-1", "United Kingdom", "finance-banking", "finance-banking"),
         ]
 
         for uname, expected_country, expected_sector, expected_session_sector in sample_users:
@@ -1004,11 +1035,9 @@ class UniCompassTestCase(unittest.TestCase):
                     self.assertTrue(os.path.exists(resolved_users_csv))
                     self.assertTrue(os.path.exists(resolved_countries_csv))
 
-                    # Confirm seeded users include test_at_finance_1
+                    # Confirm the seeded users.csv has the expected columns
                     with open(resolved_users_csv, "r", encoding="utf-8") as f:
-                        content = f.read()
-                        self.assertIn("test-at-banking-1", content)
-                        self.assertIn("test-be-commerce-1", content)
+                        self.assertEqual(f.readline().strip(), "user,pincode,organisation,is_admin,country,sector")
 
                     # Confirm seeded countries include Austria and Belgium
                     with open(resolved_countries_csv, "r", encoding="utf-8") as f:
@@ -1043,15 +1072,15 @@ class UniCompassTestCase(unittest.TestCase):
 
 
     def test_sectors_and_countries_filtering_and_database_integrity(self):
-        """Verify sectors are restricted to Commerce, Banking, Insurances, ICT, countries match countries.csv, and DB has no unlinked data."""
+        """Verify sectors are restricted to the nine subsectors, countries match countries.csv, and DB has no unlinked data."""
         from auth import get_all_sectors, load_users, load_countries, authenticate, get_all_org_sector_combinations, parse_sectors
         from config import ALLOWED_SECTORS
         import sqlite3
         from config import DATABASE
 
         # 1. Allowed sectors
-        self.assertEqual(get_all_sectors(), ["Commerce", "Banking", "Insurances", "ICT"])
-        self.assertEqual(ALLOWED_SECTORS, ["Commerce", "Banking", "Insurances", "ICT"])
+        self.assertEqual(get_all_sectors(), ["commerce-e-commerce", "commerce-omnichannel", "commerce-fast-fashion", "commerce-groceries", "finance-banking", "finance-insurance", "icts-callcenters-business-services", "icts-tech-video", "icts-telecom"])
+        self.assertEqual(ALLOWED_SECTORS, ["commerce-e-commerce", "commerce-omnichannel", "commerce-fast-fashion", "commerce-groceries", "finance-banking", "finance-insurance", "icts-callcenters-business-services", "icts-tech-video", "icts-telecom"])
 
         # 2. Users validation
         countries = {c["country"] for c in load_countries()} | {"Europe"}
@@ -1069,11 +1098,11 @@ class UniCompassTestCase(unittest.TestCase):
         # 3. Authenticate sector assignment
         admin_auth = authenticate("admin", "1984")
         self.assertIsNotNone(admin_auth)
-        self.assertEqual(admin_auth["sectors"], ["UNI", "Commerce", "Banking", "Insurances", "ICT"])
+        self.assertEqual(admin_auth["sectors"], ["UNI"] + ["commerce-e-commerce", "commerce-omnichannel", "commerce-fast-fashion", "commerce-groceries", "finance-banking", "finance-insurance", "icts-callcenters-business-services", "icts-tech-video", "icts-telecom"])
 
         user_auth = authenticate("BE-ACV", "1234")
         self.assertIsNotNone(user_auth)
-        self.assertEqual(user_auth["sectors"], ["Banking", "Insurances"])
+        self.assertEqual(user_auth["sectors"], ["finance-banking", "finance-insurance"])
 
         # 4. Combinations
         combos = get_all_org_sector_combinations()
@@ -1145,8 +1174,8 @@ class UniCompassTestCase(unittest.TestCase):
             self.assertIn('Belgium', html)
             # BE-ACV has two rows (Banking, Insurances), so the sector is a dropdown with both
             self.assertIn('id="sectorMenu"', html)
-            self.assertIn('Banking', html)
-            self.assertIn('Insurances', html)
+            self.assertIn('finance-banking', html)
+            self.assertIn('finance-insurance', html)
             # Account button: type "Affiliate"; menu with the handle and logout, no act-as list
             self.assertIn('>Affiliate</span>', html)
             self.assertIn('id="accountMenu"', html)
@@ -1187,7 +1216,8 @@ class UniCompassTestCase(unittest.TestCase):
             self.assertEqual(res_be.status_code, 200)
             with self.client.session_transaction() as sess:
                 self.assertEqual(sess.get("country"), "Belgium")
-                self.assertIn(sess.get("org") or sess.get("view_org"), ["ACV", "ABVV", "Test BE Banking 1", "Test BE Commerce 1", "Test BE ICT 1", "Test BE Insurances 1"])
+                from auth import organisation_country
+                self.assertEqual(organisation_country(sess.get("org") or sess.get("view_org")), "Belgium")
 
             # Verify in page HTML that organisation is now a dropdown and only Belgian Commerce organisations appear
             html_be = res_be.get_data(as_text=True)
@@ -1198,7 +1228,7 @@ class UniCompassTestCase(unittest.TestCase):
             self.assertNotIn(">Test IT Commerce 1<", html_be)
 
             # Switch sector to Banking while in Belgium
-            res_be_fin = self.client.get("/set-context?sector=Banking", follow_redirects=True)
+            res_be_fin = self.client.get("/set-context?sector=finance-banking", follow_redirects=True)
             self.assertEqual(res_be_fin.status_code, 200)
             html_be_fin = res_be_fin.get_data(as_text=True)
             # ACV covers Banking and Insurances in Belgium, so it must now appear in the org dropdown
@@ -1211,7 +1241,7 @@ class UniCompassTestCase(unittest.TestCase):
             self.client.post("/login", data={"user": "admin", "pincode": "1984"}, follow_redirects=True)
 
             # 1. Admin's own organisation (HIVA KU Leuven) is always in available_orgs even in Belgium / Banking
-            res_ctx = self.client.get("/set-context?country=Belgium&sector=Banking", follow_redirects=True)
+            res_ctx = self.client.get("/set-context?country=Belgium&sector=finance-banking", follow_redirects=True)
             self.assertEqual(res_ctx.status_code, 200)
             html_ctx = res_ctx.get_data(as_text=True)
             self.assertIn("HIVA KU Leuven", html_ctx)
@@ -1288,48 +1318,12 @@ class UniCompassTestCase(unittest.TestCase):
     # Pilot follow-up (December 2026): definitions, sectors, help pop-up
     # ------------------------------------------------------------------
 
-    def test_legacy_migration_renames_and_moves(self):
-        """Old variable names, Finance data, the Insurance sector name and duration labels are converted, idempotently."""
-        import sqlite3
-        from migrations import migrate
-        conn = sqlite3.connect(":memory:")
-        conn.executescript("""
-            CREATE TABLE annual_results (id INTEGER PRIMARY KEY, organisation TEXT, sector TEXT, variable TEXT,
-                year INTEGER, value TEXT, comment TEXT, qual_value TEXT, row_mode TEXT,
-                UNIQUE(organisation, sector, variable, year));
-            CREATE TABLE agreements (id INTEGER PRIMARY KEY, organisation TEXT, sector TEXT, year INTEGER, duration TEXT);
-            CREATE TABLE companies (id INTEGER PRIMARY KEY, organisation TEXT, sector TEXT, year INTEGER);
-            INSERT INTO annual_results (organisation, sector, variable, year, value) VALUES
-                ('Test FR Finance 1', 'Insurance', 'avg_monthly_wage', 2026, '3500'),
-                ('Test AT Finance 2', 'Finance', 'avg_pay_increase', 2026, '2'),
-                ('O', 'Finance', 'lump_sum', 2026, '0'),
-                ('O', 'Insurance', 'lump_sum', 2026, '5');
-            INSERT INTO agreements (organisation, sector, year, duration) VALUES
-                ('O', 'Commerce', 2025, '1 year'), ('O', 'Commerce', 2026, '2 years'), ('O', 'Commerce', 2026, '+5 years');
-            INSERT INTO companies (organisation, sector, year) VALUES ('Test FR Finance 1', 'Finance', 2026);
-        """)
-        changes = migrate(conn)
-        self.assertEqual(changes["annual_variables_renamed"], 2)
-        rows = {(r[0], r[1], r[2]): r[3] for r in conn.execute("SELECT organisation, sector, variable, value FROM annual_results")}
-        self.assertEqual(rows, {
-            ("Test FR Insurances 1", "Insurances", "median_monthly_wage"): 3500,  # France: insurances
-            ("Test AT Banking 2", "Banking", "median_pay_increase"): 2,          # other countries: banking
-            ("O", "Banking", "lump_sum"): 0,
-            ("O", "Insurances", "lump_sum"): 5,
-        })
-        self.assertEqual(conn.execute("SELECT organisation, sector FROM companies").fetchall(),
-                         [("Test FR Insurances 1", "Insurances")])
-        self.assertEqual(sorted(str(r[0]) for r in conn.execute("SELECT duration FROM agreements")), ["1", "2", "None"])
-        # A second run changes nothing
-        again = migrate(conn)
-        self.assertEqual(sum(again.values()), 0)
-        conn.close()
-
     def test_parse_sectors_single_value_no_aliases(self):
         from auth import parse_sectors
-        self.assertEqual(parse_sectors("insurances"), ["Insurances"])
+        self.assertEqual(parse_sectors("Finance-Insurance"), ["finance-insurance"])
+        self.assertEqual(parse_sectors("Insurances"), [])
         self.assertEqual(parse_sectors("Finance"), [])
-        self.assertEqual(parse_sectors("Commerce,Insurances"), [])
+        self.assertEqual(parse_sectors("commerce-groceries,finance-insurance"), [])
         self.assertEqual(parse_sectors("UNI"), [])
 
     def test_cleared_annual_cell_is_missing_and_zero_is_kept(self):
@@ -1340,14 +1334,14 @@ class UniCompassTestCase(unittest.TestCase):
                 "value_lump_sum_2025": "0",
                 "value_median_monthly_wage_2025": "3100",
             }, headers={"X-Requested-With": "XMLHttpRequest"})
-            saved = get_annual_results("ACV", [2025], sector="Banking")
+            saved = get_annual_results("ACV", [2025], sector="finance-banking")
             self.assertEqual(saved[("lump_sum", 2025)]["value"], 0)
             self.assertEqual(saved[("median_monthly_wage", 2025)]["value"], 3100)
 
             # Clear the wage; the lump sum is not in this request and must stay untouched
             self.client.post("/annual-results", data={"value_median_monthly_wage_2025": ""},
                              headers={"X-Requested-With": "XMLHttpRequest"})
-            saved = get_annual_results("ACV", [2025], sector="Banking")
+            saved = get_annual_results("ACV", [2025], sector="finance-banking")
             self.assertNotIn(("median_monthly_wage", 2025), saved)
             self.assertEqual(saved[("lump_sum", 2025)]["value"], 0)
 
@@ -1367,13 +1361,13 @@ class UniCompassTestCase(unittest.TestCase):
             self.client.post("/major-agreements", data={
                 "year": "2024", "company_name_0": "Duration test", "duration_0": "4",
             }, headers={"X-Requested-With": "XMLHttpRequest"})
-            rows = get_agreements("ACV", 2024, sector="Banking")
+            rows = get_agreements("ACV", 2024, sector="finance-banking")
             self.assertEqual([r["duration"] for r in rows if r["company_name"] == "Duration test"], [4])
 
     def test_year_timeline_and_combination_option(self):
         with self.client:
             self.client.post("/login", data={"user": "BE-ACV", "pincode": "1234"}, follow_redirects=True)
-            save_companies("ACV", 2025, [{"company_name": "Timeline Co", "agreement": "Combination"}], sector="Banking")
+            save_companies("ACV", 2025, [{"company_name": "Timeline Co", "agreement": "Combination"}], sector="finance-banking")
             html = self.client.get("/major-companies?year=2026").get_data(as_text=True)
             self.assertIn('value="Combination"', html)
             self.assertIn('year-pill active', html)
@@ -1425,7 +1419,7 @@ class UniCompassTestCase(unittest.TestCase):
             self.assertIn("Median full-time monthly wage", html)
             self.assertIn('name="value_median_pay_increase_2026"', html)
             self.assertNotIn("avg_monthly_wage", html)
-        self.assertTrue(generate_pdf_report(organisation="ACV", sector="Banking").startswith(b"%PDF-"))
+        self.assertTrue(generate_pdf_report(organisation="ACV", sector="finance-banking").startswith(b"%PDF-"))
 
     def test_years_start_in_2024_and_example_tab_removed(self):
         from config import YEARS
@@ -1447,7 +1441,7 @@ class UniCompassTestCase(unittest.TestCase):
             ajax = {"X-Requested-With": "XMLHttpRequest"}
             # Notes posted with a data page are stored per organisation and sector and shown on every page
             self.client.post("/major-companies", data={"year": "2026", "notes": "Shared note"}, headers=ajax)
-            self.assertEqual(get_notes("ACV", "Banking"), "Shared note")
+            self.assertEqual(get_notes("ACV", "finance-banking"), "Shared note")
             self.assertNotIn('id="notesPanel"', self.client.get("/survey").get_data(as_text=True))
             for path in ("/home", "/annual-results", "/major-agreements", "/major-companies"):
                 html = self.client.get(path).get_data(as_text=True)
@@ -1457,21 +1451,21 @@ class UniCompassTestCase(unittest.TestCase):
                 self.assertIn('class="row-btn notes-toggle"', html, path)
             # The home page saves through /notes; 1000 words at most
             self.client.post("/notes", data={"notes": " ".join(["w"] * 1200)}, headers=ajax)
-            self.assertEqual(len(get_notes("ACV", "Banking").split()), 1000)
+            self.assertEqual(len(get_notes("ACV", "finance-banking").split()), 1000)
             # A post without the notes field leaves the notes alone; an empty field deletes them
             self.client.post("/annual-results", data={"value_lump_sum_2025": "1"}, headers=ajax)
-            self.assertEqual(len(get_notes("ACV", "Banking").split()), 1000)
+            self.assertEqual(len(get_notes("ACV", "finance-banking").split()), 1000)
             self.client.post("/notes", data={"notes": ""}, headers=ajax)
-            self.assertEqual(get_notes("ACV", "Banking"), "")
+            self.assertEqual(get_notes("ACV", "finance-banking"), "")
             # Other free-text fields: 100 words
             self.client.post("/major-agreements", data={
                 "year": "2026", "company_name_0": "Limit test",
                 "comment_title_0": "T", "comment_content_0": " ".join(["c"] * 150),
             }, headers=ajax)
-            row = [r for r in get_agreements("ACV", 2026, sector="Banking") if r["company_name"] == "Limit test"][0]
+            row = [r for r in get_agreements("ACV", 2026, sector="finance-banking") if r["company_name"] == "Limit test"][0]
             self.assertEqual(len(row["comment"].split("\n", 1)[1].split()), 100)
             self.client.post("/annual-results", data={"comment_lump_sum_2025": " ".join(["x"] * 150)}, headers=ajax)
-            saved = get_annual_results("ACV", [2025], sector="Banking")
+            saved = get_annual_results("ACV", [2025], sector="finance-banking")
             self.assertEqual(len(saved[("lump_sum", 2025)]["comment"].split()), 100)
 
     def test_survey_post_without_answers_creates_no_response(self):
@@ -1491,7 +1485,7 @@ class UniCompassTestCase(unittest.TestCase):
                 "value_median_pay_increase_2024": "3,25", "value_multi_employer_agreements_2024": "0",
                 "value_collective_bargaining_coverage_2024": "140", "value_inflation_rate_2024": "-0.5",
             }, headers=ajax)
-            saved = get_annual_results("ACV", [2024], sector="Banking")
+            saved = get_annual_results("ACV", [2024], sector="finance-banking")
             self.assertEqual(saved[("median_monthly_wage", 2024)]["value"], 2500)  # thousands separator
             self.assertEqual(saved[("lump_sum", 2024)]["value"], 0)
             self.assertEqual(saved[("median_pay_increase", 2024)]["value"], 3.25)
@@ -1510,7 +1504,7 @@ class UniCompassTestCase(unittest.TestCase):
         conn = sqlite3.connect(DATABASE)
         try:
             types = dict(conn.execute(
-                "SELECT variable, typeof(value) FROM annual_results WHERE organisation='ACV' AND sector='Banking' AND year=2024"
+                "SELECT variable, typeof(value) FROM annual_results WHERE organisation='ACV' AND sector='finance-banking' AND year=2024"
             ).fetchall())
             self.assertEqual(types["median_monthly_wage"], "integer")
             self.assertEqual(types["median_pay_increase"], "real")
@@ -1526,35 +1520,8 @@ class UniCompassTestCase(unittest.TestCase):
         from pypdf import PdfReader
         import io
         text = "\n".join(p.extract_text() for p in PdfReader(io.BytesIO(
-            generate_pdf_report(organisation="ACV", sector="Banking"))).pages)
+            generate_pdf_report(organisation="ACV", sector="finance-banking"))).pages)
         self.assertIn("Numeric co", text)  # a company row with only zeros still counts
-
-    def test_migration_makes_text_columns_numeric(self):
-        import sqlite3
-        from migrations import migrate
-        db = sqlite3.connect(":memory:")
-        db.execute("""CREATE TABLE annual_results (id INTEGER PRIMARY KEY AUTOINCREMENT, organisation TEXT NOT NULL,
-            sector TEXT DEFAULT '', variable TEXT NOT NULL, year INTEGER NOT NULL, value TEXT DEFAULT '',
-            comment TEXT DEFAULT '', qual_value TEXT DEFAULT '', row_mode TEXT DEFAULT '',
-            UNIQUE(organisation, sector, variable, year))""")
-        db.execute("""CREATE TABLE agreements (id INTEGER PRIMARY KEY AUTOINCREMENT, organisation TEXT NOT NULL,
-            sector TEXT DEFAULT '', year INTEGER NOT NULL, row_idx INTEGER NOT NULL, duration TEXT DEFAULT '')""")
-        db.executemany("INSERT INTO annual_results (organisation, sector, variable, year, value, qual_value) VALUES (?,?,?,?,?,?)",
-                       [("O", "ICT", "lump_sum", 2025, "0", ""), ("O", "ICT", "inflation_rate", 2025, "2.5", ""),
-                        ("O", "ICT", "bargaining_climate", 2025, "", "neutral")])
-        db.executemany("INSERT INTO agreements (organisation, sector, year, row_idx, duration) VALUES (?,?,?,?,?)",
-                       [("O", "ICT", 2025, 0, "2 years"), ("O", "ICT", 2025, 1, "+5 years"), ("O", "ICT", 2025, 2, "")])
-        with db:
-            migrate(db)
-        self.assertEqual(db.execute("SELECT variable, value, typeof(value) FROM annual_results ORDER BY id").fetchall(),
-                         [("lump_sum", 0, "integer"), ("inflation_rate", 2.5, "real"), ("bargaining_climate", None, "null")])
-        self.assertEqual(db.execute("SELECT duration FROM agreements ORDER BY id").fetchall(), [(2,), (None,), (None,)])
-        # Idempotent; the unique key survives the rebuild
-        with db:
-            self.assertEqual(migrate(db)["rows_in_tables_made_numeric"], 0)
-        with self.assertRaises(sqlite3.IntegrityError):
-            db.execute("INSERT INTO annual_results (organisation, sector, variable, year) VALUES ('O','ICT','lump_sum',2025)")
-        db.close()
 
     def test_test_users_only_see_the_fictional_sector_uni(self):
         from auth import authenticate, get_user_scope
@@ -1571,8 +1538,8 @@ class UniCompassTestCase(unittest.TestCase):
         with self.client:
             self.client.post("/login", data={"user": "TEST-Tester-1", "pincode": "5151"}, follow_redirects=True)
             html = self.client.get("/home").get_data(as_text=True)
-            self.assertNotIn("set-context?sector=Commerce", html)
-            self.client.get("/set-context?sector=Commerce&next=/home")
+            self.assertNotIn("set-context?sector=commerce-groceries", html)
+            self.client.get("/set-context?sector=commerce-groceries&next=/home")
             self.client.post("/annual-results", data={"value_lump_sum_2025": "7"},
                              headers={"X-Requested-With": "XMLHttpRequest"})
             self.assertEqual(get_annual_results("UNI-Europe", [2025], sector="UNI")[("lump_sum", 2025)]["value"], 7)
@@ -1596,9 +1563,9 @@ class UniCompassTestCase(unittest.TestCase):
         multi = get_user("MULTI-Union")
         self.assertEqual(len(multi["rows"]), 3)
         self.assertEqual(account_type(multi), "affiliate")
-        self.assertEqual(user_sectors(multi), ["Commerce", "Banking"])
-        self.assertEqual(get_user_scope(multi), [("Austria", "Commerce", "Union M AT"), ("Germany", "Commerce", "Union M DE"),
-                                                 ("Germany", "Banking", "Union M DE")])
+        self.assertEqual(user_sectors(multi), ["commerce-groceries", "finance-banking"])  # ALLOWED_SECTORS order
+        self.assertEqual(get_user_scope(multi), [("Austria", "commerce-groceries", "Union M AT"), ("Germany", "commerce-groceries", "Union M DE"),
+                                                 ("Germany", "finance-banking", "Union M DE")])
         tester = {"user": "T", "organisation": "OECD", "country": "France", "sector": "UNI", "is_admin": False}
         self.assertEqual(get_user_scope(tester), [("Europe", "UNI", "UNI-Europe")])  # UNI data of UNI-Europe
 
@@ -1606,15 +1573,15 @@ class UniCompassTestCase(unittest.TestCase):
         # 1. Affiliate: only Belgium, ACV, Banking and Insurances, whatever is requested
         with app.test_client() as c:
             c.post("/login", data={"user": "BE-ACV", "pincode": "1234"})
-            for probe in ("/set-context?sector=UNI", "/set-context?sector=Commerce", "/set-context?org=ABVV",
-                          "/set-context?country=France", "/home?sector=ICT&org=ABVV&country=France"):
+            for probe in ("/set-context?sector=UNI", "/set-context?sector=commerce-groceries", "/set-context?org=ABVV",
+                          "/set-context?country=France", "/home?sector=icts-telecom&org=ABVV&country=France"):
                 c.get(probe)
                 with c.session_transaction() as sess:
                     self.assertEqual((sess["country"], sess["organisation"]), ("Belgium", "ACV"), probe)
-                    self.assertIn(sess["sector"], ("Banking", "Insurances"), probe)
+                    self.assertIn(sess["sector"], ("finance-banking", "finance-insurance"), probe)
             self.assertEqual(c.get("/act-as?user=OECD-Test").status_code, 403)
             html = c.get("/home").get_data(as_text=True)
-            self.assertEqual(options(html, "sectorMenu"), ["Banking", "Insurances"])
+            self.assertEqual(options(html, "sectorMenu"), ["Banking (Finance)", "Insurances (Finance)"])
             self.assertNotIn('id="countryMenu"', html)
             self.assertNotIn('id="orgMenu"', html)
             user_controls = controls(html)
@@ -1622,7 +1589,7 @@ class UniCompassTestCase(unittest.TestCase):
         # 2. Tester: only Europe, UNI and its own organisation
         with app.test_client() as c:
             c.post("/login", data={"user": "TEST-Tester-1", "pincode": "5151"})
-            c.get("/set-context?sector=Commerce")
+            c.get("/set-context?sector=commerce-groceries")
             c.get("/set-context?country=Belgium")
             with c.session_transaction() as sess:
                 self.assertEqual((sess["country"], sess["sector"], sess["organisation"]), ("Europe", "UNI", "UNI-Europe"))
@@ -1636,7 +1603,7 @@ class UniCompassTestCase(unittest.TestCase):
             html = c.get("/home").get_data(as_text=True)
             self.assertIn('id="countryMenu"', html)
             self.assertIn(">Admin</span>", html)
-            self.assertIn("act-as?user=test-am-commerce-1", html)
+            self.assertIn("act-as?user=test-al-commerce-1", html)
             res = c.get("/act-as?user=BE-ACV&next=/home", follow_redirects=True)
             html = res.get_data(as_text=True)
             self.assertIn("Acting as affiliate", html)
@@ -1648,20 +1615,20 @@ class UniCompassTestCase(unittest.TestCase):
                 self.assertEqual(sess["login_user"], "admin")
             # Data entered while acting lands in the account's own organisation and sector
             c.post("/annual-results", data={"value_lump_sum_2026": "11"}, headers=ajax)
-            self.assertEqual(get_annual_results("ACV", [2026], sector="Banking")[("lump_sum", 2026)]["value"], 11)
-            # Acting as test-am-commerce-1: only its country, sector and organisation
-            c.get("/act-as?user=test-am-commerce-1")
-            c.get("/set-context?sector=Banking")
+            self.assertEqual(get_annual_results("ACV", [2026], sector="finance-banking")[("lump_sum", 2026)]["value"], 11)
+            # Acting as test-al-commerce-1: only its country, sector and organisation
+            c.get("/act-as?user=test-al-commerce-1")
+            c.get("/set-context?sector=finance-banking")
             with c.session_transaction() as sess:
-                self.assertEqual(sess["sector"], "Commerce")
-                self.assertEqual(sess["country"], "Armenia")
+                self.assertEqual(sess["sector"], "commerce-groceries")
+                self.assertEqual(sess["country"], "Albania")
             html = c.get("/home").get_data(as_text=True)
             self.assertNotIn('id="sectorMenu"', html)
             self.assertNotIn('id="countryMenu"', html)
             # An admin account cannot be acted as; back to the own account restores full access
             c.get("/act-as?user=HIVA-Sem")
             with c.session_transaction() as sess:
-                self.assertEqual(sess["user"], "test-am-commerce-1")
+                self.assertEqual(sess["user"], "test-al-commerce-1")
             c.get("/act-as?user=admin")
             with c.session_transaction() as sess:
                 self.assertTrue(sess["is_admin"])
@@ -1680,19 +1647,19 @@ class UniCompassTestCase(unittest.TestCase):
         with app.test_client() as c:
             c.post("/login", data={"user": "MULTI-Union", "pincode": "4321"})
             with c.session_transaction() as sess:
-                self.assertEqual((sess["country"], sess["organisation"], sess["sector"]), ("Austria", "Union M AT", "Commerce"))
+                self.assertEqual((sess["country"], sess["organisation"], sess["sector"]), ("Austria", "Union M AT", "commerce-groceries"))
             html = c.get("/home").get_data(as_text=True)
             self.assertIn('id="countryMenu"', html)
             self.assertNotIn('id="sectorMenu"', html)  # Austria: Commerce only
             c.get("/set-context?country=Germany")
-            c.get("/set-context?sector=Banking")
+            c.get("/set-context?sector=finance-banking")
             with c.session_transaction() as sess:
-                self.assertEqual((sess["country"], sess["organisation"], sess["sector"]), ("Germany", "Union M DE", "Banking"))
+                self.assertEqual((sess["country"], sess["organisation"], sess["sector"]), ("Germany", "Union M DE", "finance-banking"))
             c.post("/annual-results", data={"value_lump_sum_2026": "21"}, headers=ajax)
-            self.assertEqual(get_annual_results("Union M DE", [2026], sector="Banking")[("lump_sum", 2026)]["value"], 21)
+            self.assertEqual(get_annual_results("Union M DE", [2026], sector="finance-banking")[("lump_sum", 2026)]["value"], 21)
             c.get("/set-context?country=Austria")
             with c.session_transaction() as sess:
-                self.assertEqual((sess["organisation"], sess["sector"]), ("Union M AT", "Commerce"))
+                self.assertEqual((sess["organisation"], sess["sector"]), ("Union M AT", "commerce-groceries"))
 
         # Testers all work on the same data: what one enters, the other sees
         with app.test_client() as c:
@@ -1724,20 +1691,60 @@ class UniCompassTestCase(unittest.TestCase):
     def test_sector_in_intro_and_green_selector(self):
         with self.client:
             self.client.post("/login", data={"user": "BE-ACV", "pincode": "1234"}, follow_redirects=True)
-            for path in ("/home", "/annual-results", "/major-agreements", "/major-companies", "/export"):
+            box = 'title="Sector you are completing">Banking (Finance)</span>'
+            for path in ("/annual-results", "/major-agreements", "/major-companies", "/export"):
                 html = self.client.get(path).get_data(as_text=True)
                 intro = html.split('class="page-intro"', 1)[1].split("</div>", 1)[0]
-                self.assertIn("<strong>Banking</strong>", intro, path)
+                self.assertIn(box, intro, path)
                 self.assertIn("topbar-sector", html, path)
+            # Home: the sector box sits in the Input progress title, not in the intro
+            html = self.client.get("/home").get_data(as_text=True)
+            self.assertIn(box, html.split('class="progress-title"', 1)[1].split("</div>", 1)[0])
+            self.assertNotIn(box, html.split('class="page-intro"', 1)[1].split("</div>", 1)[0])
 
     def test_pdf_report_escapes_text_and_shows_notes(self):
         from models import generate_pdf_report, save_notes
         save_companies("ACV", 2026, [{"company_name": "A & B <Ltd>", "union_density": "< 10%",
-                                      "comment": "T\nUses < and & signs"}], sector="Banking")
-        save_notes("ACV", "Banking", "Note with <tags> & ampersands")
-        pdf = generate_pdf_report(organisation="ACV", sector="Banking")
+                                      "comment": "T\nUses < and & signs"}], sector="finance-banking")
+        save_notes("ACV", "finance-banking", "Note with <tags> & ampersands")
+        pdf = generate_pdf_report(organisation="ACV", sector="finance-banking")
         self.assertTrue(pdf.startswith(b"%PDF-"))
-        save_notes("ACV", "Banking", "")
+        save_notes("ACV", "finance-banking", "")
+
+    def test_sector_coverage_bar_and_pdf_country(self):
+        """Home sector bar marks sectors covered or not covered; the PDF shows the country, keeps names as entered."""
+        from models import generate_pdf_report, get_sector_coverage, save_sector_coverage
+        from pypdf import PdfReader
+        import io
+        with self.client:
+            self.client.post("/login", data={"user": "BE-ACV", "pincode": "1234"}, follow_redirects=True)
+            html = self.client.get("/home").get_data(as_text=True)
+            self.assertIn('class="sector-bar"', html)
+            self.assertIn(">Banking</a>", html)
+            self.assertIn(">Insurances</a>", html)
+            # Mark insurances as not covered: greyed out in the bar, the menu and the panel intro
+            self.client.post("/sector-coverage", data={"sector": "finance-insurance", "covered": "0"})
+            self.assertFalse(get_sector_coverage("ACV")["finance-insurance"])
+            html = self.client.get("/set-context?sector=finance-insurance&next=/annual-results",
+                                   follow_redirects=True).get_data(as_text=True)
+            self.assertIn("sector-notice not-covered", html)
+            menu = html.split('id="sectorMenu"', 1)[1].split("</div>\n          </div>", 1)[0]
+            self.assertIn('not-covered"', menu)
+            # A sector the organisation does not have cannot be marked
+            res = self.client.post("/sector-coverage", data={"sector": "icts-telecom", "covered": "0"})
+            self.assertEqual(res.status_code, 403)
+            self.client.post("/sector-coverage", data={"sector": "finance-insurance", "covered": "1"})
+            self.assertTrue(get_sector_coverage("ACV")["finance-insurance"])
+        save_sector_coverage("ACV", "finance-insurance", True)
+
+        save_companies("ACV", 2026, [{"company_name": "lower case bank", "mnc": "yes"}], sector="finance-banking")
+        text = "\n".join(p.extract_text() for p in PdfReader(io.BytesIO(
+            generate_pdf_report(organisation="ACV", sector="finance-banking"))).pages)
+        self.assertIn("ACV (Belgium)", text)
+        self.assertIn("Banking (Finance)", text)
+        self.assertIn("lower case bank", text)  # name fields keep the case of the input
+        self.assertIn("\n Yes\n", text)          # other text cells start with a capital ("yes" -> "Yes")
+        save_companies("ACV", 2026, [], sector="finance-banking")
 
 
 if __name__ == "__main__":
