@@ -106,14 +106,10 @@ LOGOS_DIR = os.environ.get("LOGOS_DIR", os.path.join(BASE_DIR, "logos"))
 # The reference stays plain (lower case, hyphens); only the label is shown to users.
 # Groups in alphabetical order (Commerce, Finance, ICTS); this order is used in every menu and overview.
 SUBSECTORS = [
-    ("commerce-e-commerce", "E-Commerce (Commerce)", "Commerce"),
-    ("commerce-omnichannel", "Omnichannel (Commerce)", "Commerce"),
     ("commerce-fast-fashion", "Fast fashion (Commerce)", "Commerce"),
-    ("commerce-groceries", "Groceries (Commerce)", "Commerce"),
+    ("commerce-food-retail", "Food retail (Commerce)", "Commerce"),
     ("finance-banking", "Banking (Finance)", "Finance"),
     ("finance-insurance", "Insurances (Finance)", "Finance"),
-    ("icts-callcenters-business-services", "Call Centers & Business Services (ICTS)", "ICTS"),
-    ("icts-tech-video", "Tech & Video (ICTS)", "ICTS"),
     ("icts-telecom", "Telecom (ICTS)", "ICTS"),
 ]
 ALLOWED_SECTORS = [ref for ref, _, _ in SUBSECTORS]
