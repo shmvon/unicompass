@@ -13,7 +13,8 @@ import collections
 from zipfile import ZipFile
 from io import BytesIO, StringIO
 from contextlib import contextmanager
-from config import DATABASE, EXPORT_DIR, COUNTRIES_CSV, ALLOWED_SECTORS, YEARS, DEFAULT_YEAR, NOTES_MAX_WORDS, sector_label
+from config import DATABASE, EXPORT_DIR, COUNTRIES_CSV, ALLOWED_SECTORS, YEARS, DEFAULT_YEAR, NOTES_MAX_WORDS, sector_label, \
+    LOGOS_DIR
 from auth import organisation_country
 
 
@@ -853,6 +854,11 @@ def _extract_title(text):
     return lines[0].strip() if lines else ""
 
 
+# UNI Europa logo in the top right corner of the PDF report (skipped when the file is missing)
+PDF_LOGO = os.path.join(LOGOS_DIR, "Uni-Global-Europa-Logo-LANDSCAPE-CMYK-297x300.jpg")
+PDF_LOGO_HEIGHT = 40  # points; the width follows the image's aspect ratio
+
+
 def _sentence(text):
     """Text cell in the PDF: starts with a capital ('entire sector' -> 'Entire sector'); the rest is kept."""
     text = str(text or "").strip()
@@ -863,7 +869,7 @@ def generate_pdf_report(organisation=None, sector=None, is_admin=False):
     """Generate a styled landscape A4 PDF report matching the Example layout with title-limited comments."""
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib import colors
-    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, HRFlowable
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, HRFlowable, Image
     from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
     from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
     from xml.sax.saxutils import escape
@@ -941,8 +947,31 @@ def generate_pdf_report(organisation=None, sector=None, is_admin=False):
     sec_label = sector_label(sector) if sector else 'All sectors'
     now_str = datetime.datetime.now().strftime('%Y-%m-%d')
     
-    story.append(Paragraph('UNI Compass — Collective bargaining report', title_style))
-    story.append(RawParagraph(f'Organisation: <b>{escape(org_label)}</b> &nbsp;|&nbsp; Sector: <b>{escape(sec_label)}</b> &nbsp;|&nbsp; Generated: <b>{now_str}</b>', sub_style))
+    heading = [
+        Paragraph('UNI Compass — Collective bargaining report', title_style),
+        RawParagraph(f'Organisation: <b>{escape(org_label)}</b> &nbsp;|&nbsp; Sector: <b>{escape(sec_label)}</b> &nbsp;|&nbsp; Generated: <b>{now_str}</b>', sub_style),
+    ]
+    logo = None
+    try:
+        from reportlab.lib.utils import ImageReader
+        img_w, img_h = ImageReader(PDF_LOGO).getSize()
+        logo = Image(PDF_LOGO, width=PDF_LOGO_HEIGHT * img_w / img_h, height=PDF_LOGO_HEIGHT)
+    except Exception:
+        logo = None  # no logo file: the heading takes the full width
+    if logo is not None:
+        # Heading on the left, logo in the top right corner (same 790 pt width as the tables)
+        t_head = Table([[heading, logo]], colWidths=[790 - logo.drawWidth - 6, logo.drawWidth + 6])
+        t_head.setStyle(TableStyle([
+            ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+            ('ALIGN', (1, 0), (1, 0), 'RIGHT'),
+            ('LEFTPADDING', (0, 0), (-1, -1), 0),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+            ('TOPPADDING', (0, 0), (-1, -1), 0),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+        ]))
+        story.append(t_head)
+    else:
+        story.extend(heading)
     story.append(HRFlowable(width='100%', thickness=1, color=colors.HexColor('#1a3a5c'), spaceBefore=0, spaceAfter=6))
 
     years = list(YEARS)
@@ -966,7 +995,7 @@ def generate_pdf_report(organisation=None, sector=None, is_admin=False):
                 if vkey in ('collective_bargaining_coverage', 'median_pay_increase', 'inflation_rate', 'sectoral_productivity'):
                     display_text = f"{val_str}%" if not val_str.endswith('%') else val_str
                 elif vkey in ('lump_sum', 'median_monthly_wage'):
-                    display_text = f"{val_str} €" if not val_str.endswith('€') else val_str
+                    display_text = val_str if val_str.startswith('€') else f"€{val_str}"
                 else:
                     display_text = val_str
             elif qual:
@@ -1024,7 +1053,7 @@ def generate_pdf_report(organisation=None, sector=None, is_admin=False):
                 wage_str = _fmt_number(r.get('wage_increase'))
                 wage_disp = f"{wage_str}%" if wage_str else '—'
                 lump_str = _fmt_number(r.get('lump_sum'))
-                lump_disp = f"{lump_str} €" if lump_str else '—'
+                lump_disp = f"€{lump_str}" if lump_str else '—'
                 workers_disp = _fmt_number(r.get('workers_affected'), thousands=True) or '—'
 
                 ag_table_data.append([
