@@ -52,9 +52,23 @@
     class="btn-action-primary">
     Download all tables
   </a>
-  <a href="{{ url_for('export_pdf', org=view_org) if is_admin and view_org and view_org != 'None' else url_for('export_pdf') }}" id="generate-pdf-btn"
-    class="btn-action-success">
-    Generate PDF report
-  </a>
+  {# PDF report: one per year with data, latest first; the menu opens and closes like the topbar menus #}
+  {% if report_years %}
+  <div class="report-dropdown">
+    <button type="button" id="generate-pdf-btn" class="btn-action-success" aria-haspopup="menu"
+      onclick="toggleTopbarDropdown('reportYearMenu', event)">
+      Generate PDF report <span class="caret">▾</span>
+    </button>
+    <div class="topbar-menu" id="reportYearMenu">
+      <div class="topbar-menu-header">Select year</div>
+      {% for y in report_years %}
+      <a href="{{ url_for('export_pdf', org=view_org, year=y) if is_admin and view_org and view_org != 'None' else url_for('export_pdf', year=y) }}">{{ y }}</a>
+      {% endfor %}
+    </div>
+  </div>
+  {% else %}
+  <button type="button" id="generate-pdf-btn" class="btn-action-success" disabled
+    title="No data to report yet">Generate PDF report</button>
+  {% endif %}
 </div>
 {% endblock %}

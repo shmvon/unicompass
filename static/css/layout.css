@@ -1346,6 +1346,22 @@ th .var-def::after {
   color: #fff;
 }
 
+/* Generate PDF report as a button element: page font; greyed out when there is no year with data */
+button.btn-action-success {
+  font-family: inherit;
+}
+
+.btn-action-success:disabled {
+  background: #9ca3af;
+  cursor: not-allowed;
+}
+
+/* Year menu of the PDF report (export page): a .topbar-menu below the button */
+.report-dropdown {
+  position: relative;
+  display: inline-block;
+}
+
 .btn-download-sm {
   display: inline-flex;
   align-items: center;

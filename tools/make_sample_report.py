@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Build the sample export offered under Assistance > Documents: the PDF report of a fictional
+Build the sample export offered under Assistance > Documents: the 2026 PDF report of a fictional
 banking union, filled with made-up figures.
 
 Writes into a temporary data folder, so the working database is never touched.
@@ -24,6 +24,7 @@ DEFAULT_OUTPUT = os.path.join("documents", "unicompass_sample_report.pdf")
 
 ORG = "Sample union"
 SECTOR = "finance-banking"
+YEAR = 2026  # report year: annual results 2024-2027, agreements and companies of 2026
 
 # Fictional annual results of a banking union: variable -> {year: (value, proxy label, comment)}.
 # 2027: the second step of the sector agreement and forecasts.
@@ -120,7 +121,7 @@ def main():
         save_agreements(ORG, 2026, AGREEMENTS_2026, sector=SECTOR)
         save_companies(ORG, 2026, COMPANIES_2026, sector=SECTOR)
         save_notes(ORG, SECTOR, NOTES)
-        pdf = generate_pdf_report(organisation=ORG, sector=SECTOR)
+        pdf = generate_pdf_report(organisation=ORG, sector=SECTOR, year=YEAR)
 
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, "wb") as f:

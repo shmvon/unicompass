@@ -450,65 +450,113 @@ class UniCompassTestCase(unittest.TestCase):
             }
         ], sector="finance-banking")
 
-        pdf_bytes = generate_pdf_report(organisation="ACV", sector="finance-banking")
+        pdf_bytes = generate_pdf_report(organisation="ACV", sector="finance-banking", year=2026)
         self.assertTrue(pdf_bytes.startswith(b"%PDF-"))
         self.assertGreater(len(pdf_bytes), 1000)
 
-        from config import EXPORT_DIR
-        os.makedirs(EXPORT_DIR, exist_ok=True)
-        pdf_path = os.path.join(EXPORT_DIR, "ACV_finance-banking_report.pdf")
-        with open(pdf_path, "wb") as f:
-            f.write(pdf_bytes)
-
-        # 2. Regular user endpoint access
+        # 2. Regular user: one report per year with data, offered latest first
+        from models import get_report_years
+        report_years = get_report_years("ACV", "finance-banking")
+        self.assertIn(2026, report_years)
+        self.assertEqual(report_years, sorted(report_years, reverse=True))
         with self.client:
             self.client.post("/login", data={"user": "BE-ACV", "pincode": "1234"}, follow_redirects=True)
-            
-            # Export page loads and lists files (PDF is excluded from table, accessed via button)
-            res_export = self.client.get("/export")
-            self.assertEqual(res_export.status_code, 200)
-            self.assertIn("Generate PDF report", res_export.get_data(as_text=True))
-            self.assertIn("ACV_finance-banking_annual_results.csv", res_export.get_data(as_text=True))
-            self.assertNotIn("ACV_finance-banking_report.pdf", res_export.get_data(as_text=True))
 
-            # Direct PDF generation endpoint
-            res_pdf = self.client.get("/export/pdf")
+            # Export page: the PDF button opens a menu with the years that have data
+            html = self.client.get("/export").get_data(as_text=True)
+            self.assertIn("Generate PDF report", html)
+            self.assertIn("ACV_finance-banking_annual_results.csv", html)
+            self.assertNotIn("_report_2026.pdf", html)
+            links = [f'/export/pdf?year={y}"' for y in report_years]
+            positions = [html.index(link) for link in links]
+            self.assertEqual(positions, sorted(positions))  # latest year first
+
+            res_pdf = self.client.get("/export/pdf?year=2026")
             self.assertEqual(res_pdf.status_code, 200)
             self.assertEqual(res_pdf.mimetype, "application/pdf")
-            self.assertIn("ACV_finance-banking_report.pdf", res_pdf.headers.get("Content-Disposition", ""))
+            self.assertIn("ACV_finance-banking_report_2026.pdf", res_pdf.headers.get("Content-Disposition", ""))
             self.assertTrue(res_pdf.data.startswith(b"%PDF-"))
             res_pdf.close()
 
-            # Download pre-generated PDF file
-            res_dl = self.client.get("/export/download/ACV_finance-banking_report.pdf")
-            self.assertEqual(res_dl.status_code, 200)
-            self.assertTrue(res_dl.data.startswith(b"%PDF-"))
-            res_dl.close()
+            # No year, a year outside YEARS or a year without data: no report
+            for query in ("", "?year=2030", "?year=abc"):
+                res_none = self.client.get(f"/export/pdf{query}")
+                self.assertEqual(res_none.status_code, 404, query)
+                res_none.close()
 
-            # Cannot download other affiliate's PDF
-            res_forbidden = self.client.get("/export/download/ORG_commerce-food-retail_report.pdf")
-            self.assertEqual(res_forbidden.status_code, 403)
-            res_forbidden.close()
-
-        # 3. Admin PDF generation endpoint
-        with self.client:
-            self.client.post("/login", data={"user": "admin", "pincode": "1984"}, follow_redirects=True)
-            res_admin_pdf = self.client.get("/export/pdf?org=ORG&sector=commerce-food-retail")
-            self.assertEqual(res_admin_pdf.status_code, 200)
-            self.assertEqual(res_admin_pdf.mimetype, "application/pdf")
-            self.assertIn("ORG_commerce-food-retail_report.pdf", res_admin_pdf.headers.get("Content-Disposition", ""))
-            self.assertTrue(res_admin_pdf.data.startswith(b"%PDF-"))
-            res_admin_pdf.close()
-
-            # Download all zip should contain PDF reports
+            # Download all tables: one report per year with data, rebuilt (no stale report without a year)
+            from config import EXPORT_DIR
+            os.makedirs(EXPORT_DIR, exist_ok=True)
+            with open(os.path.join(EXPORT_DIR, "ACV_finance-banking_report.pdf"), "wb") as f:
+                f.write(pdf_bytes)
             res_zip = self.client.get("/export/download-all")
             self.assertEqual(res_zip.status_code, 200)
             from zipfile import ZipFile
             from io import BytesIO
             with ZipFile(BytesIO(res_zip.data), "r") as zf:
-                pdf_entries = [name for name in zf.namelist() if name.endswith(".pdf")]
-                self.assertGreater(len(pdf_entries), 0)
+                pdf_entries = sorted(name for name in zf.namelist() if name.endswith(".pdf"))
             res_zip.close()
+            self.assertEqual(pdf_entries, sorted(f"ACV_finance-banking_report_{y}.pdf" for y in report_years))
+
+            # The stored report can be downloaded; another affiliate's cannot
+            res_dl = self.client.get("/export/download/ACV_finance-banking_report_2026.pdf")
+            self.assertEqual(res_dl.status_code, 200)
+            self.assertTrue(res_dl.data.startswith(b"%PDF-"))
+            res_dl.close()
+            res_forbidden = self.client.get("/export/download/ORG_commerce-food-retail_report_2026.pdf")
+            self.assertEqual(res_forbidden.status_code, 403)
+            res_forbidden.close()
+
+        # 3. Admin: report of the organisation and sector in the query; none for an organisation without data
+        with self.client:
+            self.client.post("/login", data={"user": "admin", "pincode": "1984"}, follow_redirects=True)
+            res_admin_pdf = self.client.get("/export/pdf?org=ACV&sector=finance-banking&year=2026")
+            self.assertEqual(res_admin_pdf.status_code, 200)
+            self.assertEqual(res_admin_pdf.mimetype, "application/pdf")
+            self.assertIn("ACV_finance-banking_report_2026.pdf", res_admin_pdf.headers.get("Content-Disposition", ""))
+            res_admin_pdf.close()
+            res_admin_none = self.client.get("/export/pdf?org=No-data-org&sector=commerce-food-retail&year=2026")
+            self.assertEqual(res_admin_none.status_code, 404)
+            res_admin_none.close()
+
+    def test_pdf_report_is_for_one_year(self):
+        """Title and headings name the year; annual results span year-2 to year+1; agreements and
+        companies only of that year; report years are the years with data, latest first."""
+        from models import generate_pdf_report, get_report_years, save_annual_results, save_agreements, \
+            save_companies
+        from pypdf import PdfReader
+        import io
+        org, sec = "TEK-FI", "finance-banking"
+        self.assertEqual(get_report_years(org, sec), [])
+        self.addCleanup(save_companies, org, 2026, [], sector=sec)
+        self.addCleanup(save_agreements, org, 2025, [], sector=sec)
+        self.addCleanup(save_annual_results, org, [{"variable": "lump_sum", "year": y} for y in (2024, 2026)],
+                        sector=sec)
+        save_annual_results(org, [{"variable": "lump_sum", "year": 2024, "value": "300", "row_mode": "num"},
+                                  {"variable": "lump_sum", "year": 2026, "value": "450", "row_mode": "num"}],
+                            sector=sec)
+        save_agreements(org, 2025, [{"company_name": "Deal of 2025"}], sector=sec)
+        save_companies(org, 2026, [{"company_name": "Company of 2026"}], sector=sec)
+        self.assertEqual(get_report_years(org, sec), [2026, 2025, 2024])
+
+        def text(year):
+            return "\n".join(p.extract_text() for p in PdfReader(io.BytesIO(
+                generate_pdf_report(organisation=org, sector=sec, year=year))).pages)
+
+        t2026 = text(2026)
+        self.assertIn("UNI Compass — Collective Bargaining Report 2026", t2026)
+        self.assertIn("1. Annual results 2024–2027", t2026)
+        self.assertIn("2. Major agreements in 2026", t2026)
+        self.assertIn("3. Major companies in 2026", t2026)
+        self.assertIn("Company of 2026", t2026)
+        self.assertNotIn("Deal of 2025", t2026)
+        self.assertIn("€ 300", t2026)
+
+        # 2025 report: annual results 2023-2026 (2023 is outside YEARS: empty column)
+        t2025 = text(2025)
+        self.assertIn("1. Annual results 2023–2026", t2025)
+        self.assertIn("Deal of 2025", t2025)
+        self.assertNotIn("Company of 2026", t2025)
 
     def test_autosave_ajax_and_title_content_separation(self):
         with self.client:
@@ -1419,7 +1467,7 @@ class UniCompassTestCase(unittest.TestCase):
             self.assertIn("Median full-time monthly wage", html)
             self.assertIn('name="value_median_pay_increase_2026"', html)
             self.assertNotIn("avg_monthly_wage", html)
-        self.assertTrue(generate_pdf_report(organisation="ACV", sector="finance-banking").startswith(b"%PDF-"))
+        self.assertTrue(generate_pdf_report(organisation="ACV", sector="finance-banking", year=2026).startswith(b"%PDF-"))
 
     def test_years_start_in_2024_and_example_tab_removed(self):
         from config import YEARS
@@ -1520,7 +1568,7 @@ class UniCompassTestCase(unittest.TestCase):
         from pypdf import PdfReader
         import io
         text = "\n".join(p.extract_text() for p in PdfReader(io.BytesIO(
-            generate_pdf_report(organisation="ACV", sector="finance-banking"))).pages)
+            generate_pdf_report(organisation="ACV", sector="finance-banking", year=2024))).pages)
         self.assertIn("Numeric co", text)  # a company row with only zeros still counts
 
     def test_test_users_only_see_the_fictional_sector_uni(self):
@@ -1707,7 +1755,7 @@ class UniCompassTestCase(unittest.TestCase):
         save_companies("ACV", 2026, [{"company_name": "A & B <Ltd>", "union_density": "< 10%",
                                       "comment": "T\nUses < and & signs"}], sector="finance-banking")
         save_notes("ACV", "finance-banking", "Note with <tags> & ampersands")
-        pdf = generate_pdf_report(organisation="ACV", sector="finance-banking")
+        pdf = generate_pdf_report(organisation="ACV", sector="finance-banking", year=2026)
         self.assertTrue(pdf.startswith(b"%PDF-"))
         save_notes("ACV", "finance-banking", "")
 
@@ -1739,7 +1787,7 @@ class UniCompassTestCase(unittest.TestCase):
 
         save_companies("ACV", 2026, [{"company_name": "lower case bank", "mnc": "yes"}], sector="finance-banking")
         text = "\n".join(p.extract_text() for p in PdfReader(io.BytesIO(
-            generate_pdf_report(organisation="ACV", sector="finance-banking"))).pages)
+            generate_pdf_report(organisation="ACV", sector="finance-banking", year=2026))).pages)
         self.assertIn("ACV (Belgium)", text)
         self.assertIn("Banking (Finance)", text)
         self.assertIn("lower case bank", text)  # name fields keep the case of the input

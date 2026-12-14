@@ -46,6 +46,7 @@ from models import (
     backup_database_csv_zip,
     backup_database_xlsx,
     generate_pdf_report,
+    get_report_years,
     org_sector_file_prefix,
     parse_optional_number,
     parse_optional_int,
@@ -1018,6 +1019,7 @@ def export():
         view_org=org,
         selected_org=org,
         selected_sector=sector,
+        report_years=get_report_years(org, sector),
     )
 
 
@@ -1046,10 +1048,14 @@ def export_pdf():
     else:
         org = session.get("organisation", "")
         sector = (session.get("sector") or "").strip()
-    
-    pdf_bytes = generate_pdf_report(organisation=org, sector=sector, is_admin=is_adm)
+
+    # One report per year; only years with data have one (the export page offers no other)
+    year = request.args.get("year", type=int)
+    if year not in get_report_years(org, sector):
+        abort(404)
+    pdf_bytes = generate_pdf_report(organisation=org, sector=sector, is_admin=is_adm, year=year)
     prefix = org_sector_file_prefix(org, sector) if (org and org != "UNI Europe") else "unicompass"
-    filename = f"{prefix}_report.pdf" if prefix else "report.pdf"
+    filename = f"{prefix}_report_{year}.pdf"
     return send_file(
         BytesIO(pdf_bytes),
         mimetype="application/pdf",

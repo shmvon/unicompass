@@ -474,6 +474,18 @@ def get_years_with_data(table, organisation, sector=None):
     return {r["year"] for r in rows if any(r[k] is not None and str(r[k]).strip() != "" for k in fields)}
 
 
+def get_report_years(organisation, sector=None):
+    """Years of YEARS that have a PDF report, latest first: the years with data in that year's
+    annual results, agreements or companies."""
+    if not organisation:
+        return []
+    annual = get_annual_results(organisation, years=YEARS, sector=sector)
+    years = {y for (_, y), cell in annual.items() if _annual_cell_has_content(cell)}
+    years |= get_years_with_data("agreements", organisation, sector=sector)
+    years |= get_years_with_data("companies", organisation, sector=sector)
+    return sorted((y for y in years if y in YEARS), reverse=True)
+
+
 def get_companies(organisation, year, sector=None):
     """Return rows sorted by workers descending."""
     with get_db() as db:
@@ -776,14 +788,21 @@ def generate_export_zip(org_filter=None, sector_filter=None, is_admin=False):
         else:
             prefix = org_sector_file_prefix(org_filter, sector_filter) + "_" if org_filter else None
             if org_filter:
-                pdf_fname = f"{prefix}report.pdf"
-                pdf_fpath = os.path.join(EXPORT_DIR, pdf_fname)
-                if not os.path.isfile(pdf_fpath):
+                # One PDF report per year with data ({prefix}report_<year>.pdf), rebuilt on every download.
+                # Earlier reports of this organisation and sector are removed first, so a year without
+                # data (any more) has no report in the zip.
+                for fname in os.listdir(EXPORT_DIR):
+                    if fname.startswith(f"{prefix}report") and fname.endswith(".pdf"):
+                        try:
+                            os.remove(os.path.join(EXPORT_DIR, fname))
+                        except OSError:
+                            pass
+                for report_year in get_report_years(org_filter, sector_filter):
                     try:
-                        pdf_bytes = generate_pdf_report(organisation=org_filter, sector=sector_filter, is_admin=is_admin)
-                        if pdf_bytes:
-                            with open(pdf_fpath, "wb") as f:
-                                f.write(pdf_bytes)
+                        pdf_bytes = generate_pdf_report(organisation=org_filter, sector=sector_filter,
+                                                        is_admin=is_admin, year=report_year)
+                        with open(os.path.join(EXPORT_DIR, f"{prefix}report_{report_year}.pdf"), "wb") as f:
+                            f.write(pdf_bytes)
                     except Exception:
                         pass
 
@@ -865,8 +884,14 @@ def _sentence(text):
     return text[:1].upper() + text[1:]
 
 
-def generate_pdf_report(organisation=None, sector=None, is_admin=False):
-    """Generate a styled landscape A4 PDF report matching the Example layout with title-limited comments."""
+def generate_pdf_report(organisation=None, sector=None, is_admin=False, *, year):
+    """Generate the styled landscape A4 PDF report of one year, with title-limited comments.
+
+    1. Annual results of year-2 to year+1 (years without data show empty cells)
+    2. Major agreements in year
+    3. Major companies in year
+    4. Notes (not tied to a year: the same in every report)
+    """
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib import colors
     from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, HRFlowable, Image
@@ -948,7 +973,7 @@ def generate_pdf_report(organisation=None, sector=None, is_admin=False):
     now_str = datetime.datetime.now().strftime('%Y-%m-%d')
     
     heading = [
-        Paragraph('UNI Compass — Collective bargaining report', title_style),
+        Paragraph(f'UNI Compass — Collective Bargaining Report {year}', title_style),
         RawParagraph(f'Organisation: <b>{escape(org_label)}</b> &nbsp;|&nbsp; Sector: <b>{escape(sec_label)}</b> &nbsp;|&nbsp; Generated: <b>{now_str}</b>', sub_style),
     ]
     logo = None
@@ -974,10 +999,11 @@ def generate_pdf_report(organisation=None, sector=None, is_admin=False):
         story.extend(heading)
     story.append(HRFlowable(width='100%', thickness=1, color=colors.HexColor('#1a3a5c'), spaceBefore=0, spaceAfter=6))
 
-    years = list(YEARS)
-    
+    # Annual results: two years before the report year to one year after it
+    years = list(range(year - 2, year + 2))
+
     # --- 1. Annual Results ---
-    story.append(Paragraph('1. Annual results', h2_style))
+    story.append(Paragraph(f'1. Annual results {years[0]}–{years[-1]}', h2_style))
     saved_annual = get_annual_results(organisation, years=years, sector=sector) if organisation else {}
     
     ann_headers = [Paragraph('Variable', th_left)] + [Paragraph(str(y), th_style) for y in years]
@@ -995,7 +1021,7 @@ def generate_pdf_report(organisation=None, sector=None, is_admin=False):
                 if vkey in ('collective_bargaining_coverage', 'median_pay_increase', 'inflation_rate', 'sectoral_productivity'):
                     display_text = f"{val_str}%" if not val_str.endswith('%') else val_str
                 elif vkey in ('lump_sum', 'median_monthly_wage'):
-                    display_text = val_str if val_str.startswith('€') else f"€{val_str}"
+                    display_text = val_str if val_str.startswith('€') else f"€\u00a0{val_str}"
                 else:
                     display_text = val_str
             elif qual:
@@ -1020,125 +1046,107 @@ def generate_pdf_report(organisation=None, sector=None, is_admin=False):
     story.append(t_ann)
     story.append(Spacer(1, 10))
 
-    # --- 2. Major Agreements ---
-    ag_years_with_data = []
+    # --- 2. Major agreements in the report year ---
+    ag_rows = []
     if organisation:
-        for y in sorted(years, reverse=True):
-            rows = get_agreements(organisation, y, sector=sector)
-            valid = [r for r in rows if any(r.get(k) is not None and str(r.get(k)).strip() != '' for k in ('company_name', 'wage_increase', 'workers_affected', 'lump_sum', 'other_changes', 'comment'))]
-            if valid:
-                ag_years_with_data.append((y, valid))
+        ag_rows = [r for r in get_agreements(organisation, year, sector=sector)
+                   if any(r.get(k) is not None and str(r.get(k)).strip() != '' for k in AGREEMENT_CONTENT_FIELDS)]
+    story.append(Paragraph(f'2. Major agreements in {year}', h2_style))
+    ag_headers = [
+        Paragraph('#', th_style),
+        Paragraph('Reference / Company', th_left),
+        Paragraph('Level', th_left),
+        Paragraph('Date', th_style),
+        Paragraph('Duration', th_style),
+        Paragraph('Workers', th_style),
+        Paragraph('Pay increase', th_style),
+        Paragraph('Lump sum', th_style),
+        Paragraph('Other aspects', th_left),
+        Paragraph('Comments', th_left),
+    ]
+    ag_table_data = [ag_headers]
+    if ag_rows:
+        for idx, r in enumerate(ag_rows, 1):
+            wage_str = _fmt_number(r.get('wage_increase'))
+            wage_disp = f"{wage_str}%" if wage_str else '—'
+            lump_str = _fmt_number(r.get('lump_sum'))
+            lump_disp = f"€\u00a0{lump_str}" if lump_str else '—'
+            workers_disp = _fmt_number(r.get('workers_affected'), thousands=True) or '—'
 
-    if not ag_years_with_data:
-        default_export_year = DEFAULT_YEAR if DEFAULT_YEAR in years else years[-1]
-        ag_years_with_data = [(default_export_year, [])]
+            ag_table_data.append([
+                Paragraph(str(idx), cell_center),
+                NameParagraph(r.get('company_name', '') or '—', cell_bold),
+                Paragraph(r.get('level', '') or '—', cell_style),
+                Paragraph(r.get('date_of_agreement', '') or '—', cell_center),
+                Paragraph(format_duration(r.get('duration')) or '—', cell_center),
+                Paragraph(workers_disp, cell_center),
+                Paragraph(wage_disp, cell_center),
+                Paragraph(lump_disp, cell_center),
+                Paragraph(_extract_title(r.get('other_changes', '')) or '—', cell_style),
+                Paragraph(_extract_title(r.get('comment', '')) or '—', cell_style),
+            ])
+    else:
+        ag_table_data.append([Paragraph('—', cell_center)] + [Paragraph('No recorded agreements', cell_style)] + [Paragraph('—', cell_center)]*8)
 
-    for y, ag_rows in ag_years_with_data:
-        story.append(Paragraph(f'2. Major agreements ({y})', h2_style))
-        ag_headers = [
-            Paragraph('#', th_style),
-            Paragraph('Reference / Company', th_left),
-            Paragraph('Level', th_left),
-            Paragraph('Date', th_style),
-            Paragraph('Duration', th_style),
-            Paragraph('Workers', th_style),
-            Paragraph('Pay increase', th_style),
-            Paragraph('Lump sum', th_style),
-            Paragraph('Other aspects', th_left),
-            Paragraph('Comments', th_left),
-        ]
-        ag_table_data = [ag_headers]
-        if ag_rows:
-            for idx, r in enumerate(ag_rows, 1):
-                wage_str = _fmt_number(r.get('wage_increase'))
-                wage_disp = f"{wage_str}%" if wage_str else '—'
-                lump_str = _fmt_number(r.get('lump_sum'))
-                lump_disp = f"€{lump_str}" if lump_str else '—'
-                workers_disp = _fmt_number(r.get('workers_affected'), thousands=True) or '—'
+    t_ag = Table(ag_table_data, colWidths=[20, 115, 80, 55, 55, 55, 65, 60, 142.5, 142.5])
+    t_ag.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#1a3a5c')),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('GRID', (0, 0), (-1, -1), 0.5, colors.HexColor('#dddddd')),
+        ('TOPPADDING', (0, 0), (-1, -1), 2.5),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 2.5),
+        ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#f8fafc')]),
+    ]))
+    story.append(t_ag)
+    story.append(Spacer(1, 10))
 
-                ag_table_data.append([
-                    Paragraph(str(idx), cell_center),
-                    NameParagraph(r.get('company_name', '') or '—', cell_bold),
-                    Paragraph(r.get('level', '') or '—', cell_style),
-                    Paragraph(r.get('date_of_agreement', '') or '—', cell_center),
-                    Paragraph(format_duration(r.get('duration')) or '—', cell_center),
-                    Paragraph(workers_disp, cell_center),
-                    Paragraph(wage_disp, cell_center),
-                    Paragraph(lump_disp, cell_center),
-                    Paragraph(_extract_title(r.get('other_changes', '')) or '—', cell_style),
-                    Paragraph(_extract_title(r.get('comment', '')) or '—', cell_style),
-                ])
-        else:
-            ag_table_data.append([Paragraph('—', cell_center)] + [Paragraph('No recorded agreements', cell_style)] + [Paragraph('—', cell_center)]*8)
-
-        t_ag = Table(ag_table_data, colWidths=[20, 115, 80, 55, 55, 55, 65, 60, 142.5, 142.5])
-        t_ag.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#1a3a5c')),
-            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-            ('GRID', (0, 0), (-1, -1), 0.5, colors.HexColor('#dddddd')),
-            ('TOPPADDING', (0, 0), (-1, -1), 2.5),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 2.5),
-            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#f8fafc')]),
-        ]))
-        story.append(t_ag)
-        story.append(Spacer(1, 10))
-
-    # --- 3. Major Companies ---
-    co_years_with_data = []
+    # --- 3. Major companies in the report year ---
+    co_rows = []
     if organisation:
-        for y in sorted(years, reverse=True):
-            rows = get_companies(organisation, y, sector=sector)
-            valid = [r for r in rows if any(r.get(k) is not None and str(r.get(k)).strip() != '' for k in COMPANY_CONTENT_FIELDS)]
-            if valid:
-                co_years_with_data.append((y, valid))
+        co_rows = [r for r in get_companies(organisation, year, sector=sector)
+                   if any(r.get(k) is not None and str(r.get(k)).strip() != '' for k in COMPANY_CONTENT_FIELDS)]
+    story.append(Paragraph(f'3. Major companies in {year}', h2_style))
+    co_headers = [
+        Paragraph('#', th_style),
+        Paragraph('Company name', th_left),
+        Paragraph('Workers', th_style),
+        Paragraph('MNC', th_style),
+        Paragraph('CLA', th_style),
+        Paragraph('Unions', th_style),
+        Paragraph('Density', th_style),
+        Paragraph('Representation', th_style),
+        Paragraph('EWC', th_style),
+        Paragraph('Comments', th_left),
+    ]
+    co_table_data = [co_headers]
+    if co_rows:
+        for idx, r in enumerate(co_rows, 1):
+            co_table_data.append([
+                Paragraph(str(idx), cell_center),
+                NameParagraph(r.get('company_name', '') or '—', cell_bold),
+                Paragraph(_fmt_number(r.get('workers'), thousands=True) or '—', cell_center),
+                Paragraph(r.get('mnc', '') or '—', cell_center),
+                Paragraph(r.get('agreement', '') or '—', cell_center),
+                Paragraph(_fmt_number(r.get('number_of_unions')) or '—', cell_center),
+                Paragraph(r.get('union_density', '') or '—', cell_center),
+                Paragraph(r.get('worker_representation', '') or '—', cell_center),
+                Paragraph(r.get('ewc_presence', '') or '—', cell_center),
+                Paragraph(_extract_title(r.get('comment', '')) or '—', cell_style),
+            ])
+    else:
+        co_table_data.append([Paragraph('—', cell_center)] + [Paragraph('No recorded companies', cell_style)] + [Paragraph('—', cell_center)]*8)
 
-    if not co_years_with_data:
-        default_export_year = DEFAULT_YEAR if DEFAULT_YEAR in years else years[-1]
-        co_years_with_data = [(default_export_year, [])]
-
-    for y, co_rows in co_years_with_data:
-        story.append(Paragraph(f'3. Major companies ({y})', h2_style))
-        co_headers = [
-            Paragraph('#', th_style),
-            Paragraph('Company name', th_left),
-            Paragraph('Workers', th_style),
-            Paragraph('MNC', th_style),
-            Paragraph('CLA', th_style),
-            Paragraph('Unions', th_style),
-            Paragraph('Density', th_style),
-            Paragraph('Representation', th_style),
-            Paragraph('EWC', th_style),
-            Paragraph('Comments', th_left),
-        ]
-        co_table_data = [co_headers]
-        if co_rows:
-            for idx, r in enumerate(co_rows, 1):
-                co_table_data.append([
-                    Paragraph(str(idx), cell_center),
-                    NameParagraph(r.get('company_name', '') or '—', cell_bold),
-                    Paragraph(_fmt_number(r.get('workers'), thousands=True) or '—', cell_center),
-                    Paragraph(r.get('mnc', '') or '—', cell_center),
-                    Paragraph(r.get('agreement', '') or '—', cell_center),
-                    Paragraph(_fmt_number(r.get('number_of_unions')) or '—', cell_center),
-                    Paragraph(r.get('union_density', '') or '—', cell_center),
-                    Paragraph(r.get('worker_representation', '') or '—', cell_center),
-                    Paragraph(r.get('ewc_presence', '') or '—', cell_center),
-                    Paragraph(_extract_title(r.get('comment', '')) or '—', cell_style),
-                ])
-        else:
-            co_table_data.append([Paragraph('—', cell_center)] + [Paragraph('No recorded companies', cell_style)] + [Paragraph('—', cell_center)]*8)
-
-        t_co = Table(co_table_data, colWidths=[20, 135, 50, 40, 105, 45, 55, 80, 40, 220])
-        t_co.setStyle(TableStyle([
-            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#1a3a5c')),
-            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-            ('GRID', (0, 0), (-1, -1), 0.5, colors.HexColor('#dddddd')),
-            ('TOPPADDING', (0, 0), (-1, -1), 2.5),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 2.5),
-            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#f8fafc')]),
-        ]))
-        story.append(t_co)
-        story.append(Spacer(1, 10))
+    t_co = Table(co_table_data, colWidths=[20, 135, 50, 40, 105, 45, 55, 80, 40, 220])
+    t_co.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#1a3a5c')),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('GRID', (0, 0), (-1, -1), 0.5, colors.HexColor('#dddddd')),
+        ('TOPPADDING', (0, 0), (-1, -1), 2.5),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 2.5),
+        ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#f8fafc')]),
+    ]))
+    story.append(t_co)
+    story.append(Spacer(1, 10))
 
     # --- 4. Notes ---
     notes_text = get_notes(organisation, sector or "") if organisation else ""
