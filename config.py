@@ -132,10 +132,10 @@ UNI_ORGANISATION = "UNI-Europe"
 
 # Support contacts shown on the home page and in the assistance pop-up
 SUPPORT_EMAIL = "uni-compass@kuleuven.be"
-# Outlook "book with me" page for a 20-minute support call (the current link expires on 7 December 2026)
+# Microsoft Bookings "book with me" page for a 20-minute support call
 BOOKING_URL = os.environ.get(
     "BOOKING_URL",
-    "https://outlook.office.com/bookwithme/user/bee024f6b7344753b0c3a8bdfba35d5a@kuleuven.be/meetingtype/bd_TlSEOkkid3VSJZDSC-g2?bookingcode=bef8105f-b85c-4cf1-b9d3-27675a0e88aa&anonymous&ismsaljsauthenabled&ep=mcard",
+    "https://bookings.cloud.microsoft/bookwithme/user/bee024f6b7344753b0c3a8bdfba35d5a@kuleuven.be/meetingtype/bd_TlSEOkkid3VSJZDSC-g2?bookingcode=bef8105f-b85c-4cf1-b9d3-27675a0e88aa&anonymous&ismsaljsauthenabled&ep=mlink",
 )
 
 # Help documents offered in the assistance pop-up: (label, [file names in DOCUMENTS_DIR]).
